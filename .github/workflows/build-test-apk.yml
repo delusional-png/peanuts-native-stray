@@ -51,6 +51,15 @@ jobs:
           micromamba create -y -p "$HOME/pn-env" -f android/environment.yml
           "$HOME/pn-env/bin/python" -m pip install -q fonttools
 
+      - name: Restore persistent debug keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          fi
+
       - name: Build on-device packer stage & Test APK
         run: |
           export PATH="$HOME/pn-env/bin:$PATH"
