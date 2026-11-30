@@ -32,3 +32,8 @@ sys_resource	0x5000000
 # ---- Shader split ----
 shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
 shader_note	Dispatch shaders
+
+# PEANUTS: display pacing for 20-120 fps caps on Android (testing)
+present_interval	display
+fps_limit	30
+fps_limit_max	120
