@@ -1,0 +1,21 @@
+# What Remains of Edith Finch (`010038900DFE0000`)
+
+Base `1.0.0` (`v0`), SDK 7.3.0 (`nnSdk-7_3_0-Release`). Unreal Engine 4.20 on NVN (`FMallocBinned3`). Modules `main` (`e9578a470b1758517b18672d3b5ce1c1`), `subsdk0` (`1bfa289d84f5608331f88deedf2005c1`), and `sdk` (`6bfe1085ed54bdf0dcc5d0ea0262b7c3`).
+
+## Shaders
+
+19,694 shaders (20,723 modules, 352.7 MB `dmsh_vk.lib`, 0 failures) decoded from `FinchGame/Content/Paks/FinchGame-Switch.pak` (Unreal pak version 5, `PakFile_Version_RelativeChunkOffsets`; requires #1438).
+
+## Android
+
+### Status
+
+Playable at 60 fps (`DM_FPS_TARGET=60`) on Turnip with `DM_VK_DEFER_FREE=1` (#1431). Without `DM_VK_DEFER_FREE=1`, the title/boat sequence drops to 24-33.5 fps due to per-frame NVN memory pool give-back stalls (~3.1 MB pool allocated and finalized every frame).
+
+### Tested on
+
+- **Device:** OnePlus Pad 2 (`OPD2403`, Snapdragon 8 Gen 3, Adreno 750, 12 GB RAM, Android 16 / SDK 36), `peanuts-native-0.1.9-dev` test APK, `DM_FPS_TARGET=60`, `DM_VK_PSO_ASYNC=2`, `DM_VK_NDSR=4` (`sgsr1`).
+- **Turnip (`Turnip Adreno Driver T30 (@Mr_Purple_666)`, `26.3.0-T30-1.4.359` / `PurpleVK 26.3.0-devel`, Vulkan `1.4.359`):**
+  - 22.5 min (`78,607` frames) with `DM_VK_DEFER_FREE=1`, `DM_VK_TBUF_COPY=0`, `DM_UE_TEXTURE_POOL=1000`, `DM_THERMAL_CAP=1`: **59.2 fps median** (87.6% of windows >=58 fps), `footprint` 2,281 MiB, 839 graphics + 13 compute pipelines, 0 audio underruns, clean save commit.
+- **Qualcomm system driver (`762.41` / `0x802fa029`, compiler `E031.45.02.26`):**
+  - Crashes on the loading screen (~frame 833-847) with `SIGSEGV addr=0x48` (`x0=0`) in `libllvm-qgl.so+0x463ed4`.
