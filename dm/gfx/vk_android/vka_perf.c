@@ -115,6 +115,8 @@ int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's p
 static int span_pct(void) { int vka_floor_adpf(void); int p = VKA_ENV("DM_VK_ADPF_SPAN", -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
+static _Atomic int64_t g_period_cur_ns;
+int64_t vka_period_cur_ns_get(void) { return atomic_load_explicit(&g_period_cur_ns, memory_order_relaxed); }
 static void pace_tick(double period_s);
 void vka_perf_frame(double period_s) {
     pace_tick(period_s);
@@ -123,7 +125,9 @@ void vka_perf_frame(double period_s) {
         // had set the GPU floor's period for the rest of the session, so DM_VK_GPU_FLOOR_AUTO aimed at 8.3 ms in a game presenting every 16.7 ms (Super Mario Bros.
         // Wonder on the Thor, 2026-11-30); a game that steps between intervals holds each for far longer than 60 presents
         static int64_t cand; static int run;
-        extern _Atomic int64_t vka_period_min_ns; int64_t p = (int64_t)(period_s * 1e9), m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
+        int64_t p = (int64_t)(period_s * 1e9);
+        atomic_store_explicit(&g_period_cur_ns, p, memory_order_relaxed);
+        extern _Atomic int64_t vka_period_min_ns; int64_t m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
         if (cand && p >= cand - cand / 50 && p <= cand + cand / 50) run++; else { cand = p; run = 1; }
         if (run >= 60 && (!m || cand < m)) atomic_store_explicit(&vka_period_min_ns, cand, memory_order_relaxed);
     }
@@ -147,21 +151,39 @@ void vka_perf_frame(double period_s) {
             break;
         }
     }
-    int64_t tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
+    int64_t base_tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
+    // With frame generation on, clamp ADPF target to the presented output period so Android 16/17 power HALs do not throttle 30->60 FG down to 15->30
+    int64_t vka_present_fg_period_ns(void);
+    int64_t fg_ns = vka_present_fg_period_ns(), tgt = fg_ns >= 4000000 && fg_ns < base_tgt ? fg_ns : base_tgt;
+    double fg_scale = tgt < base_tgt && base_tgt > 0 ? (double)tgt / (double)base_tgt : 1.0;
     pthread_mutex_lock(&g_mu);
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
     if (g_s && pct) {
         if (gpu > 0 && s_total > 0 && s_start > 0) {
+            int64_t rt = fg_scale < 1.0 ? (int64_t)(s_total * fg_scale) : s_total;
+            int64_t rc = work > 0 ? (fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work) : 0;
+            int64_t rg = fg_scale < 1.0 ? (int64_t)(gpu * fg_scale) : gpu;
+            if (rt < 1) rt = 1;
+            if (rg < 1) rg = 1;
             static void *wd; if (!wd) wd = H.wd_create();
-            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, gpu / 1e6, tgt / 1e6, pct); }
+            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, rt); H.wd_cpu(wd, rc); H.wd_gpu(wd, rg);
+                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", rt / 1e6, rg / 1e6, tgt / 1e6, pct); }
         }
     } else if (g_s && gpu > 0 && w0 && w > w0) {
+        int64_t rt = fg_scale < 1.0 ? (int64_t)((w - w0) * fg_scale) : (w - w0);
+        int64_t rc = work > 0 ? (fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work) : 0;
+        int64_t rg = fg_scale < 1.0 ? (int64_t)(gpu * fg_scale) : gpu;
+        if (rt < 1) rt = 1;
+        if (rg < 1) rg = 1;
+        int64_t rs = fg_scale < 1.0 ? w - rt : w0;
         static void *wd; if (!wd) wd = H.wd_create();
-        if (wd) { H.wd_start(wd, w0); H.wd_total(wd, w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                  int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
-    } else if (g_s && work > 0) H.report(g_s, work);
+        if (wd) { H.wd_start(wd, rs); H.wd_total(wd, rt); H.wd_cpu(wd, rc); H.wd_gpu(wd, rg);
+                  int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", rg / 1e6); }
+    } else if (g_s && work > 0) {
+        int64_t rc = fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work;
+        if (rc > 0) H.report(g_s, rc);
+    }
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (vka_pace.h) ----------
@@ -179,11 +201,35 @@ static void *th_mgr; static int (*th_st)(void *); static float (*th_hr)(void *, 
 static void th_look(void) { void *h = dlopen("libandroid.so", RTLD_NOW); void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
     if (acq) { th_mgr = acq(); th_st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus"); th_hr = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom"); } }
 static int th_status(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, th_look); return th_mgr && th_st ? th_st(th_mgr) : -1; }   // PEANUTS: once, from any thread
-static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
-    int s = th_status();
-    *headroom = th_mgr && th_hr ? th_hr(th_mgr, 0) : __builtin_nanf("");
-    return s;
+int vka_thermal_cached(float *headroom_out) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none), cached 1 s
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static _Atomic uint64_t last_ns;
+    static _Atomic int cached_st = -1;
+    static _Atomic uint32_t cached_hr_bits = 0x7fc00000u;   // NaN
+    uint64_t now = now_ns();
+    uint64_t prev = atomic_load_explicit(&last_ns, memory_order_acquire);
+    if (!prev || now - prev >= 1000000000ull) {
+        if (pthread_mutex_trylock(&mu) == 0) {
+            prev = atomic_load_explicit(&last_ns, memory_order_relaxed);
+            if (!prev || now - prev >= 1000000000ull) {
+                int s = th_status();
+                float hval = th_mgr && th_hr ? th_hr(th_mgr, 0) : __builtin_nanf("");
+                uint32_t bits = 0;
+                memcpy(&bits, &hval, sizeof bits);
+                atomic_store_explicit(&cached_st, s, memory_order_relaxed);
+                atomic_store_explicit(&cached_hr_bits, bits, memory_order_relaxed);
+                atomic_store_explicit(&last_ns, now ? now : 1ull, memory_order_release);
+            }
+            pthread_mutex_unlock(&mu);
+        }
+    }
+    if (headroom_out) {
+        uint32_t bits = atomic_load_explicit(&cached_hr_bits, memory_order_relaxed);
+        memcpy(headroom_out, &bits, sizeof bits);
+    }
+    return atomic_load_explicit(&cached_st, memory_order_relaxed);
 }
+static int pace_thermal(float *headroom) { return vka_thermal_cached(headroom); }
 // PEANUTS: the thermal state on iOS's scale (0 nominal, 1 fair, 2 serious, 3 critical) for hle_nvn.c's thermal cap (frame rates above 30 hold 30 while serious or worse) and
 // its probes' gates. Opt-in on Android: only with DM_THERMAL_CAP set and not 0 (the launcher sets 1 for a profile with thermal_cap 1, Hogwarts Legacy), else -1 (none) as
 // before, so every other game runs as it did. Light and moderate are fair, severe serious, critical and above critical. The status is a binder call: read at most once a
@@ -297,6 +343,9 @@ void dm_perf_time_constraint(uint64_t period_ns, uint64_t comp_ns) {
     if (!avail()) return;
     pthread_mutex_lock(&g_mu);
     int64_t c_ns = vka_cap_period_clamp((int64_t)period_ns);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
+    int64_t vka_present_fg_period_ns(void);
+    int64_t fg_ns = vka_present_fg_period_ns();
+    if (fg_ns >= 4000000 && fg_ns < c_ns) c_ns = fg_ns;
     if (!(H.report2 && span_pct()) && period_ns >= 4000000 && period_ns <= 200000000 && c_ns != g_target) { g_target = c_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
     pthread_mutex_unlock(&g_mu);
 }

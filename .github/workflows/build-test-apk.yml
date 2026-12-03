@@ -1,0 +1,91 @@
+name: Build Single-Game Test APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to build (dev for existing profiles, or your profile branch)'
+        required: true
+        default: 'dev'
+        type: string
+      title_id:
+        description: '16-char uppercase Title ID (e.g. 01009320084A4000)'
+        required: true
+        type: string
+      app_label:
+        description: 'Test app name on tablet'
+        required: true
+        default: 'Peanuts Test'
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Android SDK & NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "sdk.dir=$ANDROID_HOME" > android/app/local.properties
+
+      - name: Set up Packer Python 3.14
+        run: |
+          curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj -C /usr/local/bin --strip-components=1 bin/micromamba
+          micromamba create -y -p "$HOME/pn-env" -f android/environment.yml
+          "$HOME/pn-env/bin/python" -m pip install -q fonttools
+
+      - name: Restore persistent debug keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          fi
+
+      - name: Build on-device packer stage & Test APK
+        run: |
+          export PATH="$HOME/pn-env/bin:$PATH"
+          sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+
+          STAGE_WORK="$PWD/peanuts/.build/ondevice-stage"
+          zsh peanuts/scripts/ondevice-stage.sh "$STAGE_WORK"
+          if [ -f "$STAGE_WORK/stage/lib/libpython3.14.so" ]; then
+            STAGE_DIR="$STAGE_WORK/stage"
+          elif [ -f "$STAGE_WORK/lib/libpython3.14.so" ]; then
+            STAGE_DIR="$STAGE_WORK"
+          else
+            chmod +x android/ondevice/build.sh && ./android/ondevice/build.sh "$STAGE_WORK"
+            STAGE_DIR="$STAGE_WORK/stage"
+          fi
+
+          cd android/app
+          ./gradlew apk \
+            -PnxApp=peanuts \
+            -PnxAppId=peanutstest \
+            -PnxLabel="${{ inputs.app_label }}" \
+            -PnxGames="${{ inputs.title_id }}" \
+            -PnxPackStage="$STAGE_DIR"
+
+      - name: Upload Test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Peanuts-Test-${{ inputs.title_id }}
+          path: android/app/out/*.apk
