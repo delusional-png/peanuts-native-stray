@@ -108,6 +108,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String id = String.valueOf(getIntent().getStringExtra("title_id"));
         // The run's exit record and the uncaught-exception handler (ExitWatch): first, so even a failure below reaches the launcher's notice. A new record only for a new run
         ExitWatch.game(this, id, getIntent().getStringExtra("name"), saved == null && !hostRunning);
+        Profile.reloadIfChanged();
         try {
             Native.load(id);
         } catch (IllegalStateException e) {

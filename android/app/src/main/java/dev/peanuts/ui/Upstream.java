@@ -25,20 +25,42 @@ final class Upstream {
     private static final String P = "dev.nxnative.android.";
     private Upstream() {}
 
-    /** Title ID → name of every game this APK runs (NX_PROFILES: one line per game, title ID then name, tab-separated; Profile.java), and every game a build kit added (Kits.index, as Profile.all) */
-    static Map<String, String> profiles() { return Profiles.MAP; }
-
-    // NX_PROFILES is a compile-time constant and the kit index is read once a process (as Profile.all): parse it once (Library asks hasProfile several times per row on every render)
-    private static final class Profiles {
-        static final Map<String, String> MAP;
-        static {
-            Map<String, String> out = new LinkedHashMap<>();
-            for (String line : dev.peanuts.build.Kits.index(BuildConfig.NX_PROFILES).split("\n")) {
-                String[] c = line.split("\t");
-                if (c.length >= 1 && c[0].matches("[0-9A-F]{16}")) out.put(c[0], c.length > 1 && !c[1].isEmpty() ? c[1] : c[0]);
+    /** Title ID → name of every game this APK runs (NX_PROFILES + /sdcard/PeanutsDev/profiles.tsv via Kits.index), and every game a build kit added (Kits.index, as Profile.all) */
+    static Map<String, String> profiles() {
+        synchronized (PROFILES_LOCK) {
+            if (profilesMap == null) {
+                profilesStamp = dev.peanuts.build.Kits.devProfilesStamp();
+                profilesMap = parseProfiles(dev.peanuts.build.Kits.index(BuildConfig.NX_PROFILES));
             }
-            MAP = Collections.unmodifiableMap(out);
+            return profilesMap;
         }
+    }
+
+    static boolean reloadProfilesIfChanged() {
+        synchronized (PROFILES_LOCK) {
+            String stamp = dev.peanuts.build.Kits.devProfilesStamp();
+            if (profilesMap == null) {
+                profilesStamp = stamp;
+                return false;
+            }
+            if (stamp.equals(profilesStamp)) return false;
+            profilesMap = null;
+            profilesStamp = stamp;
+            return true;
+        }
+    }
+
+    private static final Object PROFILES_LOCK = new Object();
+    private static Map<String, String> profilesMap;
+    private static String profilesStamp;
+
+    private static Map<String, String> parseProfiles(String table) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String line : table.split("\n")) {
+            String[] c = line.split("\t");
+            if (c.length >= 1 && c[0].matches("[0-9A-F]{16}")) out.put(c[0], c.length > 1 && !c[1].isEmpty() ? c[1] : c[0]);
+        }
+        return Collections.unmodifiableMap(out);
     }
 
     /** Profile.missing's sentence for a game this APK has no profile for (null when it has one) */

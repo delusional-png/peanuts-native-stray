@@ -237,7 +237,7 @@ public final class FrontendFolder {
         return out;
     }
 
-    /** Title ID → name of every game this APK runs (BuildConfig.NX_PROFILES: a line per game, title ID then name, tab-separated), and every game a build kit added (Kits.index) */
+    /** Title ID → name of every game this APK runs (BuildConfig.NX_PROFILES + dev overlay: a line per game, title ID then name, tab-separated), and every game a build kit added (Kits.index) */
     private static Map<String, String> profiles() {
         Map<String, String> out = new HashMap<>();
         for (String line : dev.peanuts.build.Kits.index(BuildConfig.NX_PROFILES).split("\n")) {

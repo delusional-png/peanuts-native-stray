@@ -719,11 +719,34 @@ final class Profile {
     }
 
     private static List<Profile> all;
+    private static String devStamp;
 
     /** The games this APK runs, in build.gradle's order (the first is the default) */
     static synchronized List<Profile> all() {
-        if (all == null) all = kitAdded(parse(kitIndex(BuildConfig.NX_PROFILES)), BuildConfig.NX_PROFILES);   // PEANUTS: a remote APK's build kit index: a fix release's rows of this APK's games, and data-only games it adds
+        if (all == null) {
+            devStamp = devProfilesStamp();
+            all = kitAdded(parse(kitIndex(BuildConfig.NX_PROFILES)), BuildConfig.NX_PROFILES);   // PEANUTS: a remote APK's build kit index: a fix release's rows of this APK's games, and data-only games it adds
+        }
         return all;
+    }
+
+    /** Clears cached profiles so the next lookup re-reads BuildConfig.NX_PROFILES and any /sdcard/PeanutsDev/profiles.tsv overlay. */
+    static synchronized void reload() {
+        all = null;
+        devStamp = null;
+    }
+
+    /** Clears cached profiles if /sdcard/PeanutsDev/profiles.tsv changed since they were loaded; returns true if reloaded. */
+    static synchronized boolean reloadIfChanged() {
+        String stamp = devProfilesStamp();
+        if (all == null) {
+            devStamp = stamp;
+            return false;
+        }
+        if (stamp.equals(devStamp)) return false;
+        all = null;
+        devStamp = stamp;
+        return true;
     }
 
     // PEANUTS begin: which of the merged table's games the APK's own table lacks (a build kit added it: Kits.overlay). The APK's table is read here on purpose,
@@ -755,6 +778,12 @@ final class Profile {
                 return t;
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e2) { return table; }
         }
+    }
+
+    private static String devProfilesStamp() {
+        try {
+            return (String) Class.forName("dev.peanuts.build.Kits").getMethod("devProfilesStamp").invoke(null);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { return ""; }
     }
     // PEANUTS end
 
