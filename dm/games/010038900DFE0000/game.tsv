@@ -9,6 +9,7 @@ program_id	010038900DFE0000
 name	What Remains of Edith Finch
 ipa	EdithFinch.ipa
 app_category	public.app-category.games
+pad_layout	full
 
 # ---- Versions ----
 build	v0	1.0.0	main=e9578a470b1758517b18672d3b5ce1c1	subsdk0=1bfa289d84f5608331f88deedf2005c1	sdk=6bfe1085ed54bdf0dcc5d0ea0262b7c3
@@ -29,9 +30,15 @@ app_pool	0xCD500000
 sys_resource	0x5000000
 
 # ---- Shader split ----
-shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_groups	shaderarchive-global-=global shaderarchive-=game
 shader_note	What Remains of Edith Finch shaders
+# The game sets the NVN near plane to zero during startup
+depth_mode	zero
 
 # ---- Graphics ----
 # Qualcomm system driver crashes on loading screen in libllvm-qgl.so (README.md); suggest Turnip
 recommend	driver.id=8	driver=18
+
+# ---- Frame rate ----
+# Shared Unreal limiter finds t.MaxFPS and rhi.SyncInterval by name (verified upstream in seedds/nxnative)
+fps_target	60

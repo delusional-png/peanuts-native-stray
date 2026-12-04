@@ -10,7 +10,9 @@ Base `1.0.0` (`v0`), SDK 7.3.0 (`nnSdk-7_3_0-Release`). Unreal Engine 4.20 on NV
 
 ### Status
 
-Playable at 60 fps (`DM_FPS_TARGET=60`) on Turnip with `DM_VK_DEFER_FREE=1` (#1431). Without `DM_VK_DEFER_FREE=1`, the title/boat sequence drops to 24-33.5 fps due to per-frame NVN memory pool give-back stalls (~3.1 MB pool allocated and finalized every frame).
+Playable at 60 fps (`fps_target 60` is now enabled by default in `game.tsv`, using the shared Unreal limiter on `t.MaxFPS` and `rhi.SyncInterval`; pass `DM_FPS_TARGET=0` to revert to 30 fps) on Turnip with `DM_VK_DEFER_FREE=1` (#1431). Without `DM_VK_DEFER_FREE=1`, the title/boat sequence drops to 24-33.5 fps due to per-frame NVN memory pool give-back stalls (~3.1 MB pool allocated and finalized every frame).
+
+`depth_mode zero`, `pad_layout full`, and lowercase `shader_groups` (`shaderarchive-global-=global shaderarchive-=game`) in `game.tsv` were aligned with upstream `seedds/nxnative` (MIT).
 
 ### Tested on
 
