@@ -654,6 +654,7 @@ public final class PackService extends Service {
         try {
             // A job of a game this app version does not include (a job.json an APK with its profile made: the launcher remembers it across installs): its steps would
             // run with no profile in tools.zip and stop at an error no one can act on. One sentence instead, and no Retry (the card shows none for FIX_NONE)
+            Profile.reloadIfChanged();
             String missing = Profile.missing(j.titleId(), j.name());
             if (missing != null) {
                 stepLog(j, "not started: " + missing);
@@ -674,6 +675,7 @@ public final class PackService extends Service {
             save(j, true);
             RewriteBeside.stopLeftover(besidePid(j));   // PEANUTS: a rewrite an earlier packer process left running
             if (dev.peanuts.build.Kits.remote()) dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+            if (!engine.simulated()) PackNative.repo();   // re-apply /sdcard/PeanutsDev/overlay/ after Kits.place or between runs
             int i;
             while ((i = nextStep(j)) >= 0) {   // PEANUTS: nextStep (the rewrite beside)
                 if (!waitWhileAuto(j)) break;

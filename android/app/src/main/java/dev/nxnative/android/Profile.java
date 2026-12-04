@@ -699,11 +699,34 @@ final class Profile {
     }
 
     private static List<Profile> all;
+    private static String devStamp;
 
     /** The games this APK runs, in build.gradle's order (the first is the default) */
     static synchronized List<Profile> all() {
-        if (all == null) all = parse(kitIndex(BuildConfig.NX_PROFILES));   // PEANUTS: a remote APK's build kit index: a fix release's rows of this APK's games
+        if (all == null) {
+            devStamp = devProfilesStamp();
+            all = parse(kitIndex(BuildConfig.NX_PROFILES));   // PEANUTS: a remote APK's build kit index: a fix release's rows of this APK's games
+        }
         return all;
+    }
+
+    /** Clears cached profiles so the next lookup re-reads BuildConfig.NX_PROFILES and any /sdcard/PeanutsDev/profiles.tsv overlay. */
+    static synchronized void reload() {
+        all = null;
+        devStamp = null;
+    }
+
+    /** Clears cached profiles if /sdcard/PeanutsDev/profiles.tsv changed since they were loaded; returns true if reloaded. */
+    static synchronized boolean reloadIfChanged() {
+        String stamp = devProfilesStamp();
+        if (all == null) {
+            devStamp = stamp;
+            return false;
+        }
+        if (stamp.equals(devStamp)) return false;
+        all = null;
+        devStamp = stamp;
+        return true;
     }
 
     // PEANUTS begin: the build kit index (dev.peanuts.build.Kits.index), called by name so Profile compiles without Peanuts' classes (its JVM tests)
@@ -713,6 +736,12 @@ final class Profile {
             parse(t);   // a fetched row this parser cannot take: the APK's own table, so a damaged index never stops the app's start
             return t;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { return table; }
+    }
+
+    private static String devProfilesStamp() {
+        try {
+            return (String) Class.forName("dev.peanuts.build.Kits").getMethod("devProfilesStamp").invoke(null);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { return ""; }
     }
     // PEANUTS end
 

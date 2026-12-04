@@ -555,6 +555,10 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (Profile.reloadIfChanged()) {
+            if (gameBox != null) refresh();
+            dev.peanuts.ui.Library.devProfilesChanged(this);
+        }
         if (gameBox != null && Game.load(this).size() != games.size()) refresh();   // a card FrontendLaunch added while Home was in the background
         onResumeViews();
         Ondevice.resume(this);

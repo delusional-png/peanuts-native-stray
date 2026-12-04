@@ -127,6 +127,12 @@ final class LibraryScanner {
 
     /** The whole library, titles sorted by name (reads files and the network for names: off the main thread) */
     List<Title> scan() {
+        Upstream.reloadProfilesIfChanged();
+        try {
+            Method m = Class.forName("dev.nxnative.android.Profile").getDeclaredMethod("reloadIfChanged");
+            m.setAccessible(true);
+            m.invoke(null);
+        } catch (Throwable ignored) {}
         loadCache();
         List<Source> sources = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();   // a folder inside another of the lists (Switch and Switch/Updates): each file once

@@ -71,6 +71,7 @@ final class PackCheck {
     private static final Map<String, Boolean> codeCache = new HashMap<>();
     private static final Object CODE_LOCK = new Object();
     private static Map<String, byte[]> tools;   // the rewriter's files from the APK's tools.zip, by repository path
+    private static String toolsDevStamp = "";
 
     /**
      * True when every module's &lt;module&gt;.android.key in the pack is the key this APK's rewriter makes from the folder's module, false when one differs,
@@ -115,11 +116,12 @@ final class PackCheck {
         return r;
     }
 
-    /** What changes with the APK (its rewriter and tools): its version and install/update time */
+    /** What changes with the APK (its rewriter and tools): its version and install/update time (and any dev overlay stamp) */
     private static String apkStamp(Context c) {
         try {
             android.content.pm.PackageInfo i = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
-            return i.versionName + ":" + i.lastUpdateTime;
+            String dev = devOverlayStamp();
+            return i.versionName + ":" + i.lastUpdateTime + (dev.isEmpty() ? "" : ":" + dev);
         } catch (Exception e) { return null; }   // unknown APK: nothing is read from or kept in the store
     }
 
@@ -173,22 +175,66 @@ final class PackCheck {
         return out;
     }
 
-    /** dm/tools/*.py, dm/tools/rewriter_equiv/* and dm/games/&lt;id&gt;/{patches.py,game.tsv} from assets/pack/tools.zip; null without it (-PnxPackEngine=fake) */
+    /** dm/tools/*.py, dm/tools/rewriter_equiv/* and dm/games/&lt;id&gt;/{patches.py,game.tsv} from assets/pack/tools.zip (plus /sdcard/PeanutsDev/overlay); null without it (-PnxPackEngine=fake) */
     private static synchronized Map<String, byte[]> tools(Context c) {
-        if (tools != null) return tools;
+        String devStamp = devOverlayStamp();
+        if (tools != null && devStamp.equals(toolsDevStamp)) return tools;
         Map<String, byte[]> out = new HashMap<>();
         try (InputStream in = c.getAssets().open("pack/tools.zip"); ZipInputStream z = new ZipInputStream(in)) {
             ZipEntry e;
             while ((e = z.getNextEntry()) != null) {
                 String n = e.getName();
-                boolean want = n.startsWith("dm/tools/") && n.indexOf('/', 9) < 0 || n.startsWith(RewriteKey.EQUIV) && n.indexOf('/', RewriteKey.EQUIV.length()) < 0
-                        || n.startsWith("dm/games/") && (n.endsWith("/patches.py") || n.endsWith("/game.tsv"));
-                if (want && !e.isDirectory()) out.put(n, Streams.readAll(z));   // PEANUTS: Android 12 (Streams: the same call from API 33)
+                if (wantToolPath(n) && !e.isDirectory()) out.put(n, Streams.readAll(z));   // PEANUTS: Android 12 (Streams: the same call from API 33)
             }
         } catch (IOException e) {
             return null;
         }
+        if (!devStamp.isEmpty()) overlayDevTools(new File("/sdcard/PeanutsDev/overlay"), "", out);
         tools = out;
+        toolsDevStamp = devStamp;
         return tools;
+    }
+
+    private static boolean wantToolPath(String n) {
+        return n.startsWith("dm/tools/") && n.indexOf('/', 9) < 0
+                || n.startsWith(RewriteKey.EQUIV) && n.indexOf('/', RewriteKey.EQUIV.length()) < 0
+                || n.startsWith("dm/games/") && (n.endsWith("/patches.py") || n.endsWith("/game.tsv"));
+    }
+
+    private static String devOverlayStamp() {
+        try {
+            File root = new File("/sdcard/PeanutsDev/overlay");
+            if (!root.isDirectory() || !root.canRead()) return "";
+            StringBuilder sb = new StringBuilder();
+            collectOverlayStamp(root, "", sb);
+            return sb.toString();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    private static void collectOverlayStamp(File dir, String rel, StringBuilder sb) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        java.util.Arrays.sort(kids, (a, b) -> a.getName().compareTo(b.getName()));
+        for (File f : kids) {
+            String path = rel.isEmpty() ? f.getName() : rel + "/" + f.getName();
+            if (f.isDirectory()) collectOverlayStamp(f, path, sb);
+            else if (f.isFile() && f.canRead() && wantToolPath(path)) sb.append(path).append('=').append(f.length()).append(':').append(f.lastModified()).append(';');
+        }
+    }
+
+    private static void overlayDevTools(File dir, String rel, Map<String, byte[]> out) {
+        try {
+            File[] kids = dir.listFiles();
+            if (kids == null) return;
+            for (File f : kids) {
+                String path = rel.isEmpty() ? f.getName() : rel + "/" + f.getName();
+                if (f.isDirectory()) overlayDevTools(f, path, out);
+                else if (f.isFile() && f.canRead() && wantToolPath(path)) {
+                    try { out.put(path, Files.readAllBytes(f.toPath())); } catch (IOException ignored) {}
+                }
+            }
+        } catch (RuntimeException ignored) {}
     }
 }

@@ -522,6 +522,12 @@ public final class Library {
         current.scan();
     }
 
+    /** Reloads cached dev profiles after /sdcard/PeanutsDev/profiles.tsv changed and rescans the library. */
+    public static void devProfilesChanged(Activity a) {
+        Upstream.reloadProfilesIfChanged();
+        rescan(a);
+    }
+
     /** Something the library shows changed (a folder set, keys added): drawn again, and scanned when that is new */
     static void changed(Activity a) {
         if (current == null || current.a != a) return;

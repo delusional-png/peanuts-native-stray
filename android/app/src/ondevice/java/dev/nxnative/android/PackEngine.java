@@ -14,6 +14,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -100,6 +101,7 @@ final class PackNative {
         File r;
         try {
             r = start();
+            applyDevOverlay(new File(r, "repo"), DEV_OVERLAY);
         } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
             Log.e(TAG, "the packer did not start", e);
             log(logPath, "[RED] the packer did not start: " + e + "\n");
@@ -113,7 +115,11 @@ final class PackNative {
     }
 
     /** The repository's tools as unpacked from the APK (starts the packer when it has not started in this process) */
-    static File repo() throws IOException { return new File(start(), "repo"); }
+    static File repo() throws IOException {
+        File repo = new File(start(), "repo");
+        applyDevOverlay(repo, DEV_OVERLAY);
+        return repo;
+    }
 
     static void packInterrupt() {
         if (!loaded) return;
@@ -138,6 +144,7 @@ final class PackNative {
             Job.deleteTree(tmp);
             unzip("pack/python.zip", new File(tmp, "python"));
             unzip("pack/tools.zip", new File(tmp, "repo"));
+            applyDevOverlay(new File(tmp, "repo"), DEV_OVERLAY);
             if (!tmp.renameTo(dir)) throw new IOException("cannot rename " + tmp + " to " + dir);
             Log.i(TAG, "unpacked the packer " + version + " in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
         }
@@ -167,6 +174,60 @@ final class PackNative {
                     int n;
                     while ((n = z.read(buf)) > 0) out.write(buf, 0, n);
                 }
+            }
+        }
+    }
+
+    private static final File DEV_OVERLAY = new File("/sdcard/PeanutsDev/overlay");
+
+    /** Fail-safely copies any files in /sdcard/PeanutsDev/overlay/ on top of the unpacked repo directory. */
+    static synchronized void applyDevOverlay(File repo, File overlay) {
+        if (repo == null || overlay == null) return;
+        try {
+            if (!overlay.isDirectory() || !overlay.canRead()) return;
+            String repoTop = repo.getCanonicalPath() + File.separator;
+            copyOverlayDir(overlay, repo, repoTop);
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "dev overlay skipped: " + e.getMessage());
+        }
+    }
+
+    private static void copyOverlayDir(File srcDir, File dstDir, String repoTop) {
+        File[] children;
+        try {
+            children = srcDir.listFiles();
+        } catch (SecurityException e) {
+            Log.w(TAG, "dev overlay list failed " + srcDir + ": " + e.getMessage());
+            return;
+        }
+        if (children == null) return;
+        for (File src : children) {
+            try {
+                if (Files.isSymbolicLink(src.toPath())) continue;
+                File dst = new File(dstDir, src.getName());
+                if (!dst.getCanonicalPath().startsWith(repoTop)) {
+                    Log.w(TAG, "dev overlay entry outside repo: " + src);
+                    continue;
+                }
+                if (src.isDirectory()) {
+                    copyOverlayDir(src, dst, repoTop);
+                    continue;
+                }
+                if (!src.isFile() || !src.canRead()) continue;
+                long srcLen = src.length(), srcTime = src.lastModified();
+                if (dst.isFile() && srcTime > 0 && dst.length() == srcLen && dst.lastModified() == srcTime) continue;
+                File parent = dst.getParentFile();
+                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) continue;
+                File tmp = File.createTempFile(dst.getName(), ".devtmp", parent);
+                try {
+                    Files.copy(src.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    if (srcTime > 0) tmp.setLastModified(srcTime);
+                    Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    Files.deleteIfExists(tmp.toPath());
+                }
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "dev overlay file skipped " + src + ": " + e.getMessage());
             }
         }
     }

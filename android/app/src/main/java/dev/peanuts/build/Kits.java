@@ -3,6 +3,7 @@ package dev.peanuts.build;
 import android.content.Context;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -12,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
@@ -27,11 +29,13 @@ import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -144,19 +148,87 @@ public final class Kits {
     static File dir(Context c) { return new File(c.getFilesDir(), "peanuts/kits"); }
 
     static final String HISTORY = "history.tsv", BAKED_HISTORY = "kits/history.tsv", INDEX = "index.tsv";
+    static final File DEV_DIR = new File("/sdcard/PeanutsDev");
 
     /**
      * The game index the launcher reads (Profile.all, BuildConfig.NX_PROFILES's rows), with the rows of the releases' kits-index-&lt;version&gt;.tsv of this app
      * version in place of the APK's: a fix release can add a game version (a new build row in game.tsv) or change what Home and the sheet show of a game,
      * with no app update. Only rows of games the APK has are taken (a game is never added this way), in the APK's order; read once a process (Profile caches
      * it), so a newer index counts from the next start. A bundled APK, or no fetched index: the APK's table as it is.
+     * In addition, any valid rows in /sdcard/PeanutsDev/profiles.tsv are merged on top (replacing matching Title IDs, appending new ones).
      */
     public static String index(String apkTable) {
-        if (!remote() || app == null) return apkTable;
-        File f = new File(dir(app), INDEX);
-        if (!f.isFile()) return apkTable;
-        try { return overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME); }
-        catch (IOException e) { return apkTable; }
+        String table = apkTable;
+        if (remote() && app != null) {
+            File f = new File(dir(app), INDEX);
+            if (f.isFile()) {
+                try { table = overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME); }
+                catch (IOException e) { table = apkTable; }
+            }
+        }
+        return devOverlay(table, new File(DEV_DIR, "profiles.tsv"));
+    }
+
+    /** Stamp of /sdcard/PeanutsDev/profiles.tsv (mtime:length, or "" if absent/unreadable) for in-memory cache invalidation. */
+    public static String devProfilesStamp() {
+        try {
+            File f = new File(DEV_DIR, "profiles.tsv");
+            if (!f.isFile() || !f.canRead()) return "";
+            return f.lastModified() + ":" + f.length();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** Merges valid NX_PROFILES rows from a local dev TSV into table: existing Title IDs are replaced in place, new ones appended. */
+    static String devOverlay(String table, File tsv) {
+        if (tsv == null) return table;
+        String raw;
+        try {
+            if (!tsv.isFile() || !tsv.canRead()) return table;
+            raw = new String(Files.readAllBytes(tsv.toPath()), StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            return table;
+        }
+        Map<String, String> overrides = new LinkedHashMap<>();
+        for (String line : raw.split("\n")) {
+            String row = line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
+            String trimmed = row.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            if (!validProfileRow(row)) continue;
+            int t = row.indexOf('\t');
+            overrides.put(row.substring(0, t), row);
+        }
+        if (overrides.isEmpty()) return table;
+        StringBuilder out = new StringBuilder();
+        if (table != null && !table.isEmpty()) {
+            for (String l : table.split("\n")) {
+                int t = l.indexOf('\t');
+                String id = t > 0 ? l.substring(0, t) : "";
+                String r = overrides.remove(id);
+                out.append(out.length() > 0 ? "\n" : "").append(r != null ? r : l);
+            }
+        }
+        for (String r : overrides.values()) {
+            out.append(out.length() > 0 ? "\n" : "").append(r);
+        }
+        return out.toString();
+    }
+
+    private static boolean validProfileRow(String row) {
+        String[] c = row.split("\t", -1);
+        if (c.length < 5 || !c[0].matches("[0-9A-F]{16}")) return false;
+        try {
+            Method parse = Class.forName("dev.nxnative.android.Profile").getDeclaredMethod("parse", String.class);
+            parse.setAccessible(true);
+            List<?> parsed = (List<?>) parse.invoke(null, row);
+            return parsed != null && parsed.size() == 1;
+        } catch (ClassNotFoundException e) {
+            // Standalone Kits JVM tests compile without Profile; basic 5-column + Title ID checks already passed.
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return false;
+        }
     }
 
     /** index(): the APK's table with the fetched rows of its games in place; the APK's table when fetched is not an index of this app version */
@@ -290,12 +362,71 @@ public final class Kits {
         } catch (IOException e) { return null; }
     }
 
-    /** The game's tables as a zip with dm/games/&lt;title ID&gt;/ paths: its cached kit, or the APK's tools.zip in a bundled APK */
+    /** The game's tables as a zip with dm/games/&lt;title ID&gt;/ paths: its cached kit, or the APK's tools.zip in a bundled APK, overlaid by /sdcard/PeanutsDev/overlay/dm/games/&lt;title ID&gt;/ if present */
     public static InputStream tables(Context c, String titleId) throws IOException {
+        File devGame = titleId == null || titleId.isEmpty() ? null : new File(DEV_DIR, "overlay/dm/games/" + titleId);
+        if (devGame != null && hasAnyFile(devGame)) {
+            InputStream base = null;
+            if (!remote()) {
+                try { base = c.getAssets().open("pack/tools.zip"); } catch (FileNotFoundException ignored) {}
+            } else {
+                File f = kit(c, titleId);
+                if (f != null) base = new FileInputStream(f);
+            }
+            try {
+                return devTablesZip(base, titleId, devGame);
+            } catch (IOException | RuntimeException e) {
+                // Fall through to the normal APK/kit tables on any overlay read failure.
+            }
+        }
         if (!remote()) return c.getAssets().open("pack/tools.zip");
         File f = kit(c, titleId);
         if (f == null) throw new FileNotFoundException("no build kit for " + titleId + " on this phone");
         return new FileInputStream(f);
+    }
+
+    private static boolean hasAnyFile(File dir) {
+        try {
+            if (dir == null || !dir.isDirectory() || !dir.canRead()) return false;
+            File[] kids = dir.listFiles();
+            if (kids == null) return false;
+            for (File f : kids) {
+                if (f.isFile() && f.canRead()) return true;
+                if (f.isDirectory() && hasAnyFile(f)) return true;
+            }
+        } catch (SecurityException ignored) {}
+        return false;
+    }
+
+    static InputStream devTablesZip(InputStream base, String titleId, File devGame) throws IOException {
+        String prefix = "dm/games/" + titleId + "/";
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        if (base != null) {
+            try (ZipInputStream z = new ZipInputStream(base)) {
+                for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                    if (!e.isDirectory() && e.getName().startsWith(prefix)) entries.put(e.getName(), readAll(z));
+                }
+            }
+        }
+        collectDir(devGame, prefix, entries);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream z = new ZipOutputStream(out)) {
+            for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+                z.putNextEntry(new ZipEntry(e.getKey()));
+                z.write(e.getValue());
+                z.closeEntry();
+            }
+        }
+        return new ByteArrayInputStream(out.toByteArray());
+    }
+
+    private static void collectDir(File dir, String prefix, Map<String, byte[]> entries) throws IOException {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File f : kids) {
+            if (f.isDirectory()) collectDir(f, prefix + f.getName() + "/", entries);
+            else if (f.isFile() && f.canRead()) entries.put(prefix + f.getName(), Files.readAllBytes(f.toPath()));
+        }
     }
 
     /**
@@ -306,9 +437,13 @@ public final class Kits {
     public static File fetch(Context c, String titleId, String name, Progress p, Log log) throws IOException {
         if (!remote()) return null;
         if (unchecked(c, titleId).isFile()) { log.line("build kit: a kit file that is not checked (no code, the app's own game.tsv), picked on this phone"); return unchecked(c, titleId); }
+        boolean devPresent = new File(DEV_DIR, "overlay/dm/games/" + titleId + "/game.tsv").isFile();
         boolean reached = refresh(c, log);
         Kit k = manifest(c).get(titleId);
-        if (k == null) throw new BuildListener.Failure("This app version has no build kit for " + name + ". Update the app, then build it again.", BuildListener.OTHER);
+        if (k == null) {
+            if (devPresent) { log.line("build kit: using /sdcard/PeanutsDev/overlay for " + titleId); return null; }
+            throw new BuildListener.Failure("This app version has no build kit for " + name + ". Update the app, then build it again.", BuildListener.OTHER);
+        }
         File f = cached(c, k);
         if (f.isFile() && matches(f, k.sha256)) { log.line("build kit: " + k.file + " (" + k.version + ") in the cache, checked"); pin(c, k); return f; }
         if (f.isFile()) { log.line("build kit: " + k.file + " in the cache does not match its SHA-256: downloading it again"); f.delete(); }
@@ -715,7 +850,10 @@ public final class Kits {
     public static void place(Context c, File repo, String titleId) throws IOException {
         if (!remote()) return;
         File kit = kit(c, titleId);
-        if (kit == null) throw new IOException("The build kit for this game is not on this phone. Build the game again, so it is downloaded.");
+        if (kit == null) {
+            if (new File(DEV_DIR, "overlay/dm/games/" + titleId + "/game.tsv").isFile()) return;
+            throw new IOException("The build kit for this game is not on this phone. Build the game again, so it is downloaded.");
+        }
         String prefix = "dm/games/" + titleId + "/";
         File dest = new File(repo, prefix), tmp = new File(repo, "dm/games/" + titleId + ".kit");
         deleteTree(tmp);

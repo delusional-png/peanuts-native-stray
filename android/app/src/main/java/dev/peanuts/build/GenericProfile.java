@@ -29,6 +29,10 @@ public final class GenericProfile {
 
     /** A modded pack can supply its own module list in profile.bin. Its pipeline seed still comes from the APK. */
     public static List<String> envLines(Context c, String titleId, File packDir) throws IOException {
+        return envLines(c, titleId, packDir, Kits.DEV_DIR);
+    }
+
+    static List<String> envLines(Context c, String titleId, File packDir, File devRoot) throws IOException {
         if (!BuildConfig.NX_GENERIC_HOST || titleId == null || titleId.isEmpty()) return Collections.emptyList();
         File dir = new File(c.getFilesDir(), "peanuts/profiles");
         Files.createDirectories(dir.toPath());
@@ -41,24 +45,66 @@ public final class GenericProfile {
 
         File override = packDir == null ? null : new File(packDir, "profile.bin");
         boolean kept = plays(c, titleId, packDir);
-        File profile;
+        File profile = null;
         if (override != null && override.isFile()) {
             try (InputStream in = new FileInputStream(override)) {
                 profile = install(in, new File(dir, titleId + ".mod.profile.bin"), 0);
             }
-        } else if (kept) {   // a remote build's own, from its build kit (a fix of the play files replaces it)
-            profile = Kits.kept(packDir, Kits.PROFILE);
         } else {
-            profile = asset(c, new File(dir, titleId + ".profile.bin"), installed, true);
+            profile = installDev(devFile(devRoot, "profiles/" + titleId + "/profile.bin"), new File(dir, titleId + ".dev.profile.bin"), true);
+            if (profile == null) {
+                profile = kept ? Kits.kept(packDir, Kits.PROFILE) : asset(c, new File(dir, titleId + ".profile.bin"), installed, true);
+            }
         }
-        File seed = kept ? Kits.kept(packDir, Kits.SEED) : asset(c, new File(dir, titleId + ".seed"), installed, false);
+        File seed = installDev(devFile(devRoot, "profiles/" + titleId + "/seed"), new File(dir, titleId + ".dev.seed"), false);
+        if (seed == null) seed = kept ? Kits.kept(packDir, Kits.SEED) : asset(c, new File(dir, titleId + ".seed"), installed, false);
         // The game's programs (vertex and pixel shader pairs): their shader parts are compiled before the game starts (vka_pso.c pp_prepare).
         File pairs = pairs(c, new File(dir, titleId + ".pairs"), installed, titleId, packDir);
-        File programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : asset(c, new File(dir, titleId + ".programs"), installed, false);
+        File devPairs = installDev(devFile(devRoot, "profiles/" + titleId + "/pairs"), new File(dir, titleId + ".dev.pairs"), false);
+        if (devPairs == null) devPairs = devPairsFromOverlay(devRoot, titleId, new File(dir, titleId + ".dev.pairs"));
+        if (devPairs != null) pairs = devPairs;
+        File programs = installDev(devFile(devRoot, "profiles/" + titleId + "/programs"), new File(dir, titleId + ".dev.programs"), false);
+        if (programs == null) programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : asset(c, new File(dir, titleId + ".programs"), installed, false);
         return java.util.Arrays.asList("DM_PROFILE_PATH=" + profile.getPath(),
                 "DM_PROFILE_SEED=" + (seed != null && seed.length() > 0 ? seed.getPath() : ""),
                 "DM_PROFILE_PAIRS=" + (pairs != null && pairs.length() > 0 ? pairs.getPath() : ""),
                 "DM_PROFILE_PROGRAMS=" + (programs != null && programs.length() > 0 ? programs.getPath() : ""));
+    }
+
+    private static File devFile(File devRoot, String rel) {
+        if (devRoot == null) return null;
+        try {
+            File f = new File(devRoot, rel);
+            return f.isFile() && f.canRead() ? f : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static File installDev(File src, File dest, boolean nonEmpty) {
+        if (src == null) return null;
+        try {
+            if (nonEmpty && src.length() <= 0) return null;
+            try (InputStream in = new FileInputStream(src)) {
+                return install(in, dest, 0);
+            }
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static File devPairsFromOverlay(File devRoot, String titleId, File dest) {
+        if (devRoot == null) return null;
+        File sp = devFile(devRoot, "overlay/dm/games/" + titleId + "/shader_pairs.tsv");
+        File pp = devFile(devRoot, "overlay/dm/games/" + titleId + "/pso_pairs.tsv");
+        if (sp == null && pp == null) return null;
+        try (InputStream sIn = sp == null ? null : new FileInputStream(sp);
+             InputStream pIn = pp == null ? null : new FileInputStream(pp)) {
+            byte[] bytes = ProfilePairs.of(sIn, pIn);
+            return install(new ByteArrayInputStream(bytes), dest, 0);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     /**
