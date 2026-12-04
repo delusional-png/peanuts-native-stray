@@ -45,7 +45,7 @@
 static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pools (below): a placement took [lo, hi) from the file
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
 typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias;
-                 VkDeviceSize boff; } seg_t;   // PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
+                 VkDeviceSize boff, alloc_size; } seg_t;   // PEANUTS: boff, the offset of lo in buf: 0 in the table; alloc_size for placed-pool cache reuse
 static seg_t *g_sg; static int g_nsg, g_sgcap;   // sorted by lo, disjoint
 // Bumped (under g_rw for writing) whenever a segment comes or goes: the replay's per-thread lookup cache (vka_addr, vka_addr_run) holds while it stands
 static _Atomic uint64_t g_sg_gen = 1;
@@ -409,7 +409,83 @@ static VkBuffer seg_buffer(VkDeviceSize n) {
     VkBuffer b = VK_NULL_HANDLE; VkResult r = vk.vkCreateBuffer(V.dev, &bi, NULL, &b);
     return r ? VK_NULL_HANDLE : b;
 }
-static void unmap_placed(VkDeviceMemory m) { VkMemoryUnmapInfoKHR ui = {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR, .flags = V.unmap_reserve ? VK_MEMORY_UNMAP_RESERVE_BIT_EXT : 0, .memory = m}; vk.vkUnmapMemory2KHR(V.dev, &ui); }
+static void unmap_placed(VkDeviceMemory m) {
+    VkMemoryUnmapInfoKHR ui = {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR,
+        .flags = V.unmap_reserve && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) != 0 ? VK_MEMORY_UNMAP_RESERVE_BIT_EXT : 0,
+        .memory = m};
+    vk.vkUnmapMemory2KHR(V.dev, &ui);
+}
+// Bounded placed-memory reuse cache (DM_VK_POOL_CACHE): recycles finalized (VkDeviceMemory, VkBuffer, bda) by size
+// after their GPU fence retires so per-frame pools skip vkAllocateMemory/vkFreeMemory churn.
+enum { PCACHE_CAP = 32 };
+static const VkDeviceSize PCACHE_MAX_BYTES = 128ull << 20;
+static const VkDeviceSize PCACHE_MAX_ENTRY = 64ull << 20;
+typedef struct {
+    VkDeviceSize size, alloc_size;
+    VkDeviceMemory mem;
+    VkBuffer buf;
+    VkDeviceAddress bda;
+    uint64_t fence, seq;
+} pcache_ent;
+static pcache_ent g_pcache[PCACHE_CAP];
+static int g_npcache;
+static VkDeviceSize g_pcache_bytes;
+static uint64_t g_pcache_seq;
+static pthread_mutex_t g_pcache_mu = PTHREAD_MUTEX_INITIALIZER;
+static int pool_cache_on(void) {
+    static _Atomic int v = -1;
+    int cur = atomic_load_explicit(&v, memory_order_relaxed);
+    if (cur < 0) {
+        int on = VKA_ENV("DM_VK_POOL_CACHE", 1) != 0;
+        if (atomic_exchange(&v, on) < 0)
+            VLOG("DM_VK_POOL_CACHE=%d: placed-memory reuse cache %s", on,
+                 on ? "enabled (up to 32 entries, 128 MiB)" : "disabled");
+        cur = on;
+    }
+    return cur;
+}
+static int pcache_take(VkDeviceSize size, seg_t *s) {
+    if (!pool_cache_on() || size > PCACHE_MAX_ENTRY) return 0;
+    uint64_t done = vka_done();
+    int hit = 0;
+    pthread_mutex_lock(&g_pcache_mu);
+    for (int i = 0; i < g_npcache; i++) {
+        if (g_pcache[i].size == size && g_pcache[i].fence <= done) {
+            pcache_ent e = g_pcache[i];
+            g_pcache[i] = g_pcache[--g_npcache];
+            g_pcache_bytes -= e.size;
+            s->buf = e.buf; s->mem = e.mem; s->bda = e.bda; s->alloc_size = e.alloc_size;
+            hit = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_pcache_mu);
+    return hit;
+}
+static int pcache_put(VkDeviceSize size, VkDeviceSize alloc_size, VkDeviceMemory mem, VkBuffer buf, VkDeviceAddress bda, uint64_t fence) {
+    pcache_ent evict[PCACHE_CAP]; int nev = 0;
+    uint64_t done = vka_done();
+    pthread_mutex_lock(&g_pcache_mu);
+    while (g_npcache >= PCACHE_CAP || g_pcache_bytes + size > PCACHE_MAX_BYTES) {
+        int victim = -1;
+        for (int i = 0; i < g_npcache; i++) {
+            if (g_pcache[i].fence <= done && (victim < 0 || g_pcache[i].seq < g_pcache[victim].seq)) victim = i;
+        }
+        if (victim < 0) {
+            pthread_mutex_unlock(&g_pcache_mu);
+            for (int i = 0; i < nev; i++) { vk.vkDestroyBuffer(V.dev, evict[i].buf, NULL); vk.vkFreeMemory(V.dev, evict[i].mem, NULL); }
+            return 0;
+        }
+        evict[nev++] = g_pcache[victim];
+        g_pcache_bytes -= g_pcache[victim].size;
+        g_pcache[victim] = g_pcache[--g_npcache];
+    }
+    g_pcache[g_npcache++] = (pcache_ent){size, alloc_size, mem, buf, bda, fence, ++g_pcache_seq};
+    g_pcache_bytes += size;
+    pthread_mutex_unlock(&g_pcache_mu);
+    for (int i = 0; i < nev; i++) { vk.vkDestroyBuffer(V.dev, evict[i].buf, NULL); vk.vkFreeMemory(V.dev, evict[i].mem, NULL); }
+    return 1;
+}
 // Diagnostic for the maps outside the guest block (issue #265: on Qualcomm's driver its /dev/kgsl maps there grew to 16,700, about what placed memory holds in bytes,
 // several times its segments in count): whether the driver keeps the CPU map of a memory (the one a placement or a join copies through, made where the driver likes)
 // after vkUnmapMemory. Its first page still mapped (msync answers 0, ENOMEM when nothing is mapped there) counts as kept. Counted, never changed: a map the driver keeps
@@ -504,13 +580,16 @@ static void fd_alias_gpu_probe(void) {
 static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (mtl_pool_add's attribution: other threads place while it waits)
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
-    VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
+    VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r = VK_SUCCESS; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
     vka_fd_memory exported = {.fd = -1};
+    int from_cache = 0;
     if (V.fd_alias) {
         fd_alias_gpu_probe();
         r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda, &exported);
         if (r) { VRED("pool memory %#lx+%#llx: exported allocation %d", (unsigned long)lo, (unsigned long long)n, r); return 0; }
         s.buf = exported.buf; s.mem = exported.mem; s.fd_alias = 1;
+    } else if (pcache_take(n, &s)) {
+        from_cache = 1;
     } else {
         if (!(s.buf = seg_buffer(n))) { VRED("pool memory %#lx+%#llx: vkCreateBuffer failed", (unsigned long)lo, (unsigned long long)n); return 0; }
         VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, s.buf, &mr);
@@ -519,6 +598,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
             vk.vkDestroyBuffer(V.dev, s.buf, NULL); return 0;
         }
         if (mr.size > n && !V.placed_range) { if (grow) *grow = mr.size; vk.vkDestroyBuffer(V.dev, s.buf, NULL); return 0; }   // a whole-memory map would cover bytes past the range
+        s.alloc_size = mr.size;
         VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = V.bda ? &af : NULL, .allocationSize = mr.size, .memoryTypeIndex = V.guest_type};
         if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &s.mem))) {
@@ -531,35 +611,106 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     nvn_dirty_hold((const void *)lo, n);   // (see the note above prot_known; released after swap_end)
     prun pr[MAXRUN]; int npr = prot_runs(lo, hi, pr, MAXRUN), exact = prot_known(pr, &npr, lo, hi);
     p2 = mono_ns(); g_ph[1] += p2 - p1; p1 = p2;
-    void *p = NULL; int ok = 0, replaced = 0;
+    void *p = NULL, *q = NULL; int ok = 0, replaced = 0;
+    size_t npages = (size_t)(n >> 12), nbm = (npages + 63) >> 6, nz_cnt = 0;
+    uint64_t nz0[128], *nz = NULL;
+    uint8_t *stg = NULL; int stg_err = 0;
+    uint64_t copy_ns = 0, map_ns = 0, pf_ns = 0;
     swap_begin(lo, hi);
     prot_readonly(pr, npr);   // writers wait in the fault hook from here
-    if ((s.fd_alias ? (p = exported.mapped, 0) : vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &p)) == 0 && p) {
-        copy_readable(p, lo, pr, npr);
-        p3 = mono_ns(); g_ph[2] += p3 - p2; p2 = p3;
-        replaced = 1;   // (from here the range's pages are replaced: the placed map, or anonymous pages with the bytes after a failed one)
-        if (s.fd_alias) {
-            void *q = (void *)syscall(__NR_mmap, lo, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, exported.fd, 0);
+    if (s.fd_alias) {
+        if ((p = exported.mapped) != NULL) {
+            uint64_t c0 = mono_ns();
+            copy_readable(p, lo, pr, npr);
+            copy_ns += mono_ns() - c0;
+            replaced = 1;
+            uint64_t m0 = mono_ns();
+            q = (void *)syscall(__NR_mmap, lo, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, exported.fd, 0);
             ok = q == (void *)lo; r = ok ? VK_SUCCESS : VK_ERROR_MEMORY_MAP_FAILED;
             if (!ok) { sw_hole_check(lo, n, 0, "exported pool memory"); if (sw_mmap_fixed(lo, n) != MAP_FAILED) memcpy((void *)lo, p, n); }
+            map_ns += mono_ns() - m0;
+        }
+    } else {
+        uint64_t c0 = mono_ns();
+        nz = nbm <= 128 ? nz0 : calloc(nbm, sizeof *nz);
+        if (nz == nz0) memset(nz0, 0, nbm * sizeof *nz0);
+        for (int k = 0; k < npr && !stg_err; k++) {
+            if (pr[k].prot < 0 || !(pr[k].prot & PROT_READ)) continue;
+            for (uintptr_t a = pr[k].lo; a < pr[k].hi; a += 4096) {
+                uint64_t pg[512], o = 0; memcpy(pg, (const void *)a, 4096);
+                for (int j = 0; j < 512 && !o; j++) o |= pg[j];
+                if (o) {
+                    if (!stg) {
+                        stg = mmap(NULL, (size_t)n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                        if (stg == MAP_FAILED) { stg = NULL; stg_err = 1; break; }
+                    }
+                    size_t off = (size_t)(a - lo), idx = off >> 12;
+                    memcpy(stg + off, pg, 4096);
+                    if (nz) nz[idx >> 6] |= 1ull << (idx & 63);
+                    nz_cnt++;
+                }
+            }
+        }
+        copy_ns += mono_ns() - c0;
+        if (stg_err) {
+            r = VK_ERROR_OUT_OF_HOST_MEMORY;
         } else {
-            vk.vkUnmapMemory(V.dev, s.mem); unmap_note(p);
+            replaced = 1;   // (from here the range's pages are replaced: the placed map, or anonymous pages with the bytes after a failed one)
+            uint64_t m0 = mono_ns();
             VkMemoryMapPlacedInfoEXT pi = {VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pPlacedAddress = (void *)lo};
             VkMemoryMapInfoKHR mi = {VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR, .pNext = &pi, .flags = VK_MEMORY_MAP_PLACED_BIT_EXT, .memory = s.mem, .offset = 0, .size = V.placed_range ? n : VK_WHOLE_SIZE};
-            void *q = NULL;
             if (!(r = vk.vkMapMemory2KHR(V.dev, &mi, &q)) && q == (void *)lo) ok = 1;   // (the driver's own mmap: not marked, see swap_end_ok below)
-            else {   // the range may be gone now: put anonymous pages back with the bytes, which the memory still holds
+            else {
                 if (!r) unmap_placed(s.mem);
                 sw_hole_check(lo, n, 0, "pool memory");
                 void *a = sw_mmap_fixed(lo, n);
-                if (a != MAP_FAILED && !vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &p)) { memcpy((void *)lo, p, n); vk.vkUnmapMemory(V.dev, s.mem); }
+                if (a != MAP_FAILED && stg) {
+                    if (!nz || nz_cnt == npages) memcpy(a, stg, (size_t)n);
+                    else for (size_t w = 0; w < nbm; w++) {
+                        uint64_t bits = nz[w];
+                        while (bits) {
+                            int b = __builtin_ctzll(bits); bits &= bits - 1;
+                            size_t off = ((w << 6) + (size_t)b) << 12;
+                            memcpy((uint8_t *)a + off, stg + off, 4096);
+                        }
+                    }
+                }
             }
+            map_ns += mono_ns() - m0;
         }
     }
     if (exported.fd >= 0) close(exported.fd);
     static int pf = -1; if (pf < 0) { const char *e = getenv("DM_VK_PREFAULT"); pf = !(e && !strcmp(e, "0")); if (!pf) VLOG("DM_VK_PREFAULT=0: placed maps are not faulted in (a diagnostic: DM_VK_NANSCAN's placed memory test shows whether the driver needs it)"); }
     p3 = mono_ns();
     if (ok && pf) prefault(lo, hi);   // before any mprotect splits the mapping (see prefault)
+    pf_ns = mono_ns() - p3;
+    if (ok && !s.fd_alias) {
+        uint64_t c1 = mono_ns();
+        if (from_cache) {
+            if (!nz_cnt) memset((void *)lo, 0, (size_t)n);
+            else if (!nz) memcpy((void *)lo, stg, (size_t)n);
+            else {
+                for (size_t idx = 0; idx < npages; idx++) {
+                    size_t off = idx << 12;
+                    if (nz[idx >> 6] >> (idx & 63) & 1) memcpy((uint8_t *)lo + off, stg + off, 4096);
+                    else memset((uint8_t *)lo + off, 0, 4096);
+                }
+            }
+        } else if (stg) {
+            if (!nz || nz_cnt == npages) memcpy((void *)lo, stg, (size_t)n);
+            else for (size_t w = 0; w < nbm; w++) {
+                uint64_t bits = nz[w];
+                while (bits) {
+                    int b = __builtin_ctzll(bits); bits &= bits - 1;
+                    size_t off = ((w << 6) + (size_t)b) << 12;
+                    memcpy((uint8_t *)lo + off, stg + off, 4096);
+                }
+            }
+        }
+        copy_ns += mono_ns() - c1;
+    }
+    if (stg) munmap(stg, (size_t)n);
+    if (nz && nz != nz0) free(nz);
     p4 = mono_ns();
     if (!ok) { for (int i = 0; i < npr; i++) if (pr[i].prot >= 0) sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot); }
     else prot_apply(pr, npr);   // the placed map is read-write: the protections the range had
@@ -569,16 +720,16 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     if (ok && pf) prefault_line();
     if (replaced) fb_placed(lo, hi);   // (a file-backed piece under it: its pages were replaced with its bytes; its file range is punched)
     p5 = mono_ns();
-    g_ph[3] += p3 - p2; g_ph[4] += p4 - p3; g_ph[5] += p5 - p4;
+    g_ph[2] += copy_ns; g_ph[3] += map_ns; g_ph[4] += pf_ns; g_ph[5] += p5 - p4;
     if (!(++g_ph_n & 255)) VLOG("placed memory: %llu placements: allocation %.0f ms, protections read %.0f ms (%.0f lines of /proc/self/maps a read), copy %.0f ms, maps %.0f ms, prefault %.0f ms, protections back %.0f ms; %d memory maps of %d at the last count",
                                (unsigned long long)g_ph_n, g_ph[0] / 1e6, g_ph[1] / 1e6, (double)g_maps_lines / g_ph_n, g_ph[2] / 1e6, g_ph[3] / 1e6, g_ph[4] / 1e6, g_ph[5] / 1e6, atomic_load(&g_maps_n), atomic_load(&g_maps_max));
-    if (!ok) { VRED("pool memory %#lx+%#llx: placed map %d at %p", (unsigned long)lo, (unsigned long long)n, r, p); if (s.fd_alias) vk.vkUnmapMemory(V.dev, s.mem); vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); return 0; }
-    if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
+    if (!ok) { VRED("pool memory %#lx+%#llx: placed map %d at %p", (unsigned long)lo, (unsigned long long)n, r, q ? q : p); if (s.fd_alias) vk.vkUnmapMemory(V.dev, s.mem); vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); return 0; }
+    if (V.bda && !s.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
     if (!lock_whole()) pthread_rwlock_wrlock(&g_rw);
     sg_insert(&s);
     g_placed_bytes += n; if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes; t_place_bytes += n;
     if (!lock_whole()) pthread_rwlock_unlock(&g_rw);
-    vka_mem_grew(n);   // (its log line outside the table's lock: no log line under a lock another logging thread may wait for)
+    if (!from_cache) vka_mem_grew(n);   // (its log line outside the table's lock: no log line under a lock another logging thread may wait for)
     return 1;
 }
 
@@ -751,8 +902,16 @@ static void unplace(const seg_t *sp) {
     // pages in before the free (no hole, if the driver's free takes down only its last map). Checked after the free: a range the free took down anyway is [RED]
     void *elsewhere = NULL;
     if (!s.fd_alias && waited && t != MAP_FAILED && VKA_ENV("DM_VK_UNPLACE_REMAP", 0) && (vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &elsewhere) || !elsewhere)) elsewhere = NULL;
+    int cached = 0;
     if (!s.fd_alias && !elsewhere) {
-        if (defer) {
+        int resv = __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE);
+        if ((waited || defer) && !vka_hung() && pool_cache_on() && n <= PCACHE_MAX_ENTRY && resv >= 0 &&
+            (resv == 1 || msync((void *)s.lo, 4096, MS_ASYNC) != 0)) {
+            cached = pcache_put(n, s.alloc_size, s.mem, s.buf, s.bda, vka_fence_last() + 1);
+        }
+        if (cached) {
+            atomic_fetch_add(&vka_seg_gen, 1);
+        } else if (defer) {
             atomic_fetch_add(&vka_seg_gen, 1);
             seg_defer_t *d = malloc(sizeof *d);
             if (d) { *d = (seg_defer_t){s.buf, s.mem}; vka_after(fence, seg_free_defer_cb, d); }
@@ -767,7 +926,7 @@ static void unplace(const seg_t *sp) {
     // is done: sw_hole_check reserves the range and says so ([RED]) when another mapping took part of it, which the mremap then replaces. A driver that keeps the range
     // reserved after an unmap with VK_MEMORY_UNMAP_RESERVE_BIT_EXT, as the extension specifies (the application owns the range from the unmap on), has no hole: the
     // mremap replaces that reservation. DM_VK_UNPLACE_REMAP is the experiment for a driver that does not (not yet tried on the phone)
-    if (!s.fd_alias && t != MAP_FAILED) sw_hole_check(s.lo, n, waited && !elsewhere, "giving back pool memory");
+    if (!s.fd_alias && t != MAP_FAILED) sw_hole_check(s.lo, n, !cached && waited && !elsewhere, "giving back pool memory");
     if (t == MAP_FAILED) {
         VRED_ONCE("giving back pool memory %#lx+%#zx: no anonymous pages with its bytes: they are lost", (unsigned long)s.lo, n);
         sw_mmap_fixed(s.lo, n);
