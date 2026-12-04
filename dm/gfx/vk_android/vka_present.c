@@ -16,6 +16,9 @@
 #include "vka_present_fsr.h"
 #include "vka_present_crt.h"   // PEANUTS: the CRT look
 #include "vka_present_sgsr.h"  // PEANUTS: SGSR 1 as the present's scaling step
+// PEANUTS begin: experimental post-process anti-aliasing (DM_VK_AA)
+#include "vka_present_aa.h"
+// PEANUTS end
 #if __has_include("game_profile.h")
 #include "game_profile.h"
 #endif
@@ -587,6 +590,142 @@ static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
 }
 // PEANUTS end
 
+// PEANUTS begin: experimental pre-upscale post-process anti-aliasing (vka_present_aa.h, aa/fxaa.frag, DM_VK_AA)
+// DM_VK_AA (live, default 0): 0 = off (zero allocations, pipelines, barriers, or extra passes), 1 = experimental FXAA 3.11 (reserving 2 for SMAA).
+// Runs pre-upscale on the window texture's crop (cx, cy, cw, ch) into a lazily allocated per-frame R8G8B8A8_UNORM vka_img (cw x ch) in VK_IMAGE_LAYOUT_GENERAL,
+// then feeds that AA'd image with (0, 0, cw, ch) into the existing crt / sgsr / fsr / rot / blit chain.
+static struct {
+    int state;   // 0 uninitialized, 1 ready, -1 failed (falls back silently to the untouched window texture)
+    VkPipeline pipe;
+    VkPipelineLayout lay;
+    VkDescriptorSetLayout dsl;
+    VkDescriptorPool pool;
+    VkDescriptorSet set[NFRAME];
+    VkSampler samp;
+    vka_img *mid[NFRAME];
+    VkImageView att[NFRAME];
+    uint32_t mw[NFRAME], mh[NFRAME];
+} g_aa;
+
+static int aa_mode(void) {
+    int m = VKA_ENV("DM_VK_AA", 0);
+    return m == 1 ? 1 : 0;   // 1 = FXAA (2 reserved for SMAA)
+}
+
+static void aa_free(unsigned k) {
+    if (g_aa.att[k]) { vk.vkDestroyImageView(V.dev, g_aa.att[k], NULL); g_aa.att[k] = VK_NULL_HANDLE; }
+    if (g_aa.mid[k]) { vka_tex_drop(g_aa.mid[k]); g_aa.mid[k] = NULL; }
+    g_aa.mw[k] = g_aa.mh[k] = 0;
+}
+
+static void aa_destroy_pipe(void) {
+    if (g_aa.pipe) { rk.vkDestroyPipeline(V.dev, g_aa.pipe, NULL); g_aa.pipe = VK_NULL_HANDLE; }
+    if (g_aa.samp) { vk.vkDestroySampler(V.dev, g_aa.samp, NULL); g_aa.samp = VK_NULL_HANDLE; }
+    if (g_aa.pool) {
+        PFN_vkDestroyDescriptorPool destroy_pool = (PFN_vkDestroyDescriptorPool)vk.vkGetDeviceProcAddr(V.dev, "vkDestroyDescriptorPool");
+        if (destroy_pool) destroy_pool(V.dev, g_aa.pool, NULL);
+        g_aa.pool = VK_NULL_HANDLE;
+    }
+    if (g_aa.lay) { vk.vkDestroyPipelineLayout(V.dev, g_aa.lay, NULL); g_aa.lay = VK_NULL_HANDLE; }
+    if (g_aa.dsl) { vk.vkDestroyDescriptorSetLayout(V.dev, g_aa.dsl, NULL); g_aa.dsl = VK_NULL_HANDLE; }
+    memset(g_aa.set, 0, sizeof g_aa.set);
+}
+
+static int aa_ready(void) {
+    if (g_aa.state > 0) return 1;
+    if (g_aa.state < 0) return 0;
+    if (!rk_load()) { g_aa.state = -1; return 0; }
+    VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+    VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
+    VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 6 * sizeof(float)};   // fxaa.frag's P: vec4 uv, vec2 rcp_size
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NFRAME};
+    VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = NFRAME, .poolSizeCount = 1, .pPoolSizes = &ps};
+    VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
+                              .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                              .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0.25f};
+    VkResult r = vk.vkCreateDescriptorSetLayout(V.dev, &dl, NULL, &g_aa.dsl);
+    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &g_aa.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
+    if (!r) r = rk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_aa.lay);
+    if (!r) r = vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_aa.pool);
+    VkDescriptorSetLayout dsls[NFRAME]; for (int i = 0; i < NFRAME; i++) dsls[i] = g_aa.dsl;
+    VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_aa.pool, .descriptorSetCount = NFRAME, .pSetLayouts = dsls};
+    if (!r) r = vk.vkAllocateDescriptorSets(V.dev, &ai, g_aa.set);
+    if (!r) r = vk.vkCreateSampler(V.dev, &si, NULL, &g_aa.samp);
+    if (r) { VRED_ONCE("AA: descriptor set, layout or sampler: %d; skipped", r); aa_destroy_pipe(); g_aa.state = -1; return 0; }
+    if (!(g_aa.pipe = fsr_pipe_lay(vka_fxaa_frag, sizeof vka_fxaa_frag, VK_FORMAT_R8G8B8A8_UNORM, g_aa.lay, "AA"))) {
+        aa_destroy_pipe(); g_aa.state = -1; return 0;
+    }
+    g_aa.state = 1;
+    VLOG("AA pass on (DM_VK_AA=%d, FXAA 3.11)", aa_mode());
+    return 1;
+}
+
+static int aa_mid(unsigned k, uint32_t w, uint32_t h) {
+    if (g_aa.mid[k] && g_aa.mw[k] == w && g_aa.mh[k] == h) return 1;
+    aa_free(k);
+    vka_img *out = calloc(1, sizeof *out);
+    if (!out) { VRED_ONCE("AA: out of memory for intermediate image %ux%u; skipped", w, h); g_aa.state = -1; return 0; }
+    out->serial = 0xAA000000ull + (uint64_t)k; out->refs = 1; out->inited = 1; out->gpu_owned = 1;
+    out->f = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0, 0, 4, 1, 1};
+    out->d.target = NVN_TEXTURE_TARGET_2D; out->d.width = w; out->d.height = h;
+    out->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    out->aspect = VK_IMAGE_ASPECT_COLOR_BIT; out->w = w; out->h = h; out->depth = out->layers = out->levels = out->samples = 1;
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = out->usage};
+    VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &out->img);
+    VkMemoryRequirements mr = {0}; if (!r) vk.vkGetImageMemoryRequirements(V.dev, out->img, &mr);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+    if (!r && ai.memoryTypeIndex == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (!r) r = vk.vkAllocateMemory(V.dev, &ai, NULL, &out->m.dm);
+    if (!r) r = vk.vkBindImageMemory(V.dev, out->img, out->m.dm, 0);
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = out->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    if (!r) r = vk.vkCreateImageView(V.dev, &vi, NULL, &g_aa.att[k]);
+    if (r) {
+        VRED_ONCE("AA: intermediate image %ux%u: %d; skipped", w, h, r);
+        if (g_aa.att[k]) { vk.vkDestroyImageView(V.dev, g_aa.att[k], NULL); g_aa.att[k] = VK_NULL_HANDLE; }
+        vka_tex_drop(out);
+        g_aa.state = -1;
+        return 0;
+    }
+    g_aa.mid[k] = out;
+    g_aa.mw[k] = w; g_aa.mh[k] = h;
+    return 1;
+}
+
+static int aa_copy(VkCommandBuffer cb, unsigned k, vka_img *im, int cx, int cy, int cw, int ch) {
+    VkImageView src = vka_view(im, g_pfmt ? g_pfmt : raw_unorm_twin(im->f.vk), VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, NULL);
+    if (!src) {
+        VRED_ONCE("AA: window texture serial %llu (format %#x) has no view to sample: skipped", (unsigned long long)im->serial, im->d.format);
+        return 0;
+    }
+    vka_barrier(cb);   // the replay's writes to the window texture (earlier submissions, in submission order)
+    VkDescriptorImageInfo ii = {g_aa.samp, src, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_aa.set[k], .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+    vk.vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
+
+    float tw = (float)im->w, th = (float)im->h;
+    float pc[6] = {cx / tw, cy / th, cw / tw, ch / th, 1.0f / tw, 1.0f / th};
+    VkViewport v = {0, 0, (float)cw, (float)ch, 0, 1};
+    VkRect2D sc = {{0, 0}, {(uint32_t)cw, (uint32_t)ch}};
+    vka_img_barrier(cb, g_aa.mid[k]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_aa.att[k],
+        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = sc, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    vk.vkCmdBeginRendering(cb, &ri);
+    rk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_aa.pipe);
+    rk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_aa.lay, 0, 1, &g_aa.set[k], 0, NULL);
+    rk.vkCmdPushConstants(cb, g_aa.lay, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+    rk.vkCmdSetViewport(cb, 0, 1, &v);
+    rk.vkCmdSetScissor(cb, 0, 1, &sc);
+    rk.vkCmdDraw(cb, 3, 1, 0, 0);
+    vk.vkCmdEndRendering(cb);
+    vka_img_barrier(cb, g_aa.mid[k]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+    return 1;
+}
+// PEANUTS end
+
 // ---------- The launcher's overlay, drawn into the swapchain image ----------
 // The launcher draws the overlay's text blocks (build tag, frame rate and the other items: Overlay.java) into bitmaps and hands them over (nxhost_overlay_set); each present
 // draws them over the picture, in their corners, with the rotated copy's shaders and a premultiplied blend (ovl_draw). As Android views over the SurfaceView they made the
@@ -755,6 +894,13 @@ static void swap_destroy(int surface_too) {
     if (!V.dev) return;
     vka_queue_idle();
     if (surface_too) for (unsigned k = 0; k < NFRAME; k++) fsr_free(k);   // the window is gone (the queue is idle); a new one makes them at its own size
+    // PEANUTS begin: free AA intermediate images and pipeline on surface teardown (queue is idle)
+    if (surface_too) {
+        for (unsigned k = 0; k < NFRAME; k++) aa_free(k);
+        aa_destroy_pipe();
+        if (g_aa.state > 0) g_aa.state = 0;
+    }
+    // PEANUTS end
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
     for (uint32_t i = 0; i < g_nimg; i++) {
         vk.vkDestroySemaphore(V.dev, g_sdone[i], NULL); g_sdone[i] = VK_NULL_HANDLE;
@@ -952,6 +1098,9 @@ static int present_one(const pq_item *it) {
     if (rb) vka_rb_poll(g_fr[k].fence, rb_fw);
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
+    // PEANUTS begin: AA switched off live: frame k's fence is signalled, so its intermediate image is no longer read
+    if (g_aa.mid[k] && !aa_mode()) aa_free(k);
+    // PEANUTS end
     uint32_t idx; uint64_t t0 = now_ns();
     VkResult r = vk.vkAcquireNextImageKHR(V.dev, g_swap, 1000000000ull, g_fr[k].acq, VK_NULL_HANDLE, &idx);
     uint64_t acq_dt = now_ns() - t0;
@@ -985,6 +1134,29 @@ static int present_one(const pq_item *it) {
         fp = s_last_fp;
     }
     int blit = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT);
+    // PEANUTS begin: pre-upscale post-process anti-aliasing (aa_copy, DM_VK_AA)
+    vka_img *orig_im = im;
+    VkFormat orig_pfmt = g_pfmt;
+    int orig_cx = cx, orig_cy = cy, orig_cw = cw, orig_ch = ch;
+    if (aa_mode()) {
+        int aa_ok = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1
+                    && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
+                    && cw > 0 && ch > 0 && im->w > 0 && im->h > 0;
+        if (!aa_ok && im) {
+            static int told;
+            if (!told++) VLOG("AA wanted but not used: format %d kind %d samples %u usage %#x linear filter %d",
+                              im->f.vk, im->f.kind, im->samples, (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0);
+        } else if (aa_ok && aa_ready() && aa_mid(k, (uint32_t)cw, (uint32_t)ch) && aa_copy(cb, k, im, cx, cy, cw, ch)) {
+            im = g_aa.mid[k];
+            cx = 0; cy = 0;
+            g_pfmt = VK_FORMAT_R8G8B8A8_UNORM;
+            ownfmt = 0;
+            if (s_last_fmt != VK_FORMAT_R8G8B8A8_UNORM) { vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R8G8B8A8_UNORM, &s_last_fp); s_last_fmt = VK_FORMAT_R8G8B8A8_UNORM; }
+            fp = s_last_fp;
+            blit = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) ? 1 : 0;
+        }
+    }
+    // PEANUTS end
     // FSR in place of the blit or the rotated copy for a picture scaled up; switched on live, the swapchain has no attachment views yet: blitted once, and the next swapchain has them.
     // A view that failed on a swapchain made for FSR is not asked for again: each present would make a new swapchain (a queue idle) and fail the same way
     int fsr = blit > 0 && fsr_wanted() && (dw > cw || dh > ch) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
@@ -1034,7 +1206,9 @@ static int present_one(const pq_item *it) {
     } else if (im && !blit) VRED_ONCE("window texture serial %llu (format %#x) cannot be blitted to the swapchain: presented black", (unsigned long long)im->serial, im->d.format);
     if (blit >= 0) vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     ovl_draw(cb, k, idx);   // the launcher's overlay over the picture (generated frames too)
-    if (!it->src) vka_ctl_shot_record(cb, im, g_pfmt, cx, cy, cw, ch);   // the game's own frames only
+    // PEANUTS begin: screenshot and frame hold track the original window texture (orig_im), not the temporary AA intermediate
+    if (!it->src) vka_ctl_shot_record(cb, orig_im, orig_pfmt, orig_cx, orig_cy, orig_cw, orig_ch);   // the game's own frames only
+    // PEANUTS end
     if (rb) vka_rb_record(cb);   // PEANUTS: texture readback: a companion's queued copies ride in this command buffer (above)
     vk.vkEndCommandBuffer(cb);
     if (rs_lock) pthread_mutex_unlock(&vka_rs_mu);   // PEANUTS: (above)
@@ -1144,7 +1318,9 @@ static int present_one(const pq_item *it) {
     }
     vka_qhold_add(0, th1 - th0); vka_qhold_add(1, now_ns() - th1);
     pthread_mutex_unlock(&V.qmu);
-    g_fr[k].held = im;
+    // PEANUTS begin: release the original window texture on the next cycle of frame k
+    g_fr[k].held = orig_im;
+    // PEANUTS end
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // PEANUTS: texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
