@@ -1191,15 +1191,29 @@ def jump_guarded_paths(insl, j):   # PEANUTS(upstream-candidate): Spyro Reignite
         n2 = int(mc.group(2), 0) + 1
         if tb is None or tb < 0 or tb + 4 * n2 > len(IMG): return None
         return {tb + struct.unpack_from('<i', IMG, tb + 4 * z)[0] for z in range(n2)}
-    # every other indirect branch of the function must be a table whose targets are known: each is a predecessor of its targets (and of nothing else)
-    tables = []
+    # every other indirect branch in j's control-flow component must be a table whose targets are known: each is a predecessor of its targets (and of nothing else).
+    # Without unwind entries, pieces() packs unrelated functions into one insl; an unknown br in another component cannot reach j.
+    pt = {i: plain_table(i) for i, p in enumerate(insl) if p.mnemonic == 'br' and i != j}
+    addr_to_i = {p.address: i for i, p in enumerate(insl)}
+    adj = [[] for _ in range(len(insl))]
     for i, p in enumerate(insl):
-        if p.mnemonic == 'br' and i != j:
-            t = plain_table(i)
-            if t is None: return None
-            tables.append((i, t))
-    for i, t in tables:
-        for x in t: preds.setdefault(x, []).append(i)
+        if i + 1 < len(insl) and p.address + 4 == insl[i + 1].address and p.mnemonic not in ('b', 'br', 'ret', 'brk', 'hlt', 'udf'):
+            adj[i].append(i + 1); adj[i + 1].append(i)
+        if branch(p):
+            ti = addr_to_i.get(p.operands[-1].imm)
+            if ti is not None: adj[i].append(ti); adj[ti].append(i)
+        if (t := pt.get(i)) is not None:
+            for x in t:
+                if (ti := addr_to_i.get(x)) is not None: adj[i].append(ti); adj[ti].append(i)
+    comp, work_c = {j}, [j]
+    while work_c:
+        u = work_c.pop()
+        if u in pt and pt[u] is None: return None
+        for v in adj[u]:
+            if v not in comp: comp.add(v); work_c.append(v)
+    for i in comp:
+        if i in pt:
+            for x in pt[i]: preds.setdefault(x, []).append(i)
     if any(t in (add.address, insl[j].address) for t in preds): return None   # nothing enters between the load and the br
     guards = []   # the cmp of each edge into the load
     for i in preds.get(L, []):

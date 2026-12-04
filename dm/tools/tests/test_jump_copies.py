@@ -659,6 +659,27 @@ class GuardedPaths(unittest.TestCase):
     def test_other_switches_must_have_known_targets(self):
         self.assertIsNone(self.run_site(self.words(w8=BR(3))))   # br x3 of no known table: it may lead anywhere
 
+    def test_unrelated_component_indirect_branches_in_piece_are_ignored(self):
+        # Simulate a pieces() chunk where unrelated functions before and after the guarded function contain indirect tail calls (br x3),
+        # including an outer branch that spans over the guarded function in address order without touching it.
+        body = self.words()
+        prefix = [B(0, 12 + len(body) * 4), BR(3), RET]
+        shift = len(prefix) * 4
+        shifted = [
+            ADRP(11, shift, self.TABLE), ADDI(11, 11, self.TABLE & 0xfff), mov(0, 18, False), cmp_w(18, 4),
+            bls(shift + 16, shift + 52), NOP, B(shift + 24, shift + 36),
+            ADDI(18, 18, 0x48), B(shift + 32, shift + 84), cmp_w(18, 4), bls(shift + 40, shift + 52),
+            cmp_w(18, 4), bhi(shift + 48, shift + 28),
+            0xb8a07800 | 0 << 16 | 11 << 5 | 18, ADDR(18, 18, 11), BR(18),
+        ] + [NOP] * 5 + [RET]
+        suffix = [BR(3), RET]
+        targets = [t + shift for t in self.TARGETS]
+        for i, target in enumerate(targets): struct.pack_into('<i', IMG, self.TABLE + 4 * i, target - self.TABLE)
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
+        words = prefix + shifted + suffix
+        ins = [p for i, word in enumerate(words) for p in md.disasm(struct.pack('<I', word), 4 * i)]
+        self.assertEqual(scope['jump_guarded_paths'](ins, next(i for i, p in enumerate(ins) if p.op_str == 'x18')), targets)
+
 # PEANUTS end
 
 if __name__ == '__main__': unittest.main()
