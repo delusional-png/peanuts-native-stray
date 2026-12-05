@@ -31,5 +31,6 @@ app_pool	0xCD500000
 sys_resource	0x5000000
 
 # ---- Shader split ----
+depth_mode	zero
 shader_groups	/movies/=movies /.nrr/=nrr /nro/=nro
 shader_note	0100092021C80000 shaders (provisional profile)
