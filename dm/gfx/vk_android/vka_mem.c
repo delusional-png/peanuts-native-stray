@@ -275,6 +275,74 @@ static int maps_line(FILE *f, char *ln, int n, int *err) {
     if (!strchr(ln, '\n')) { int c; while ((c = getc(f)) != EOF && c != '\n') {} if (ferror(f)) { *err = 1; return 0; } }
     return 1;
 }
+// Fast /proc/self/maps scanner for snap_read and prot_runs_text (avoids per-line stdio/sscanf overhead across ~9k VMAs)
+static int maps_hex(const char *p, const char *end, uintptr_t *out, const char **next) {
+    uintptr_t v = 0; const char *q = p;
+    while (q < end) {
+        unsigned char c = (unsigned char)*q;
+        unsigned d;
+        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+        else break;
+        v = (v << 4) | d; q++;
+    }
+    if (q == p) return 0;
+    *out = v; *next = q; return 1;
+}
+static int prot_maps_scan(int (*cb)(uintptr_t a, uintptr_t b, int prot, void *ctx), void *ctx, uint64_t *lines) {
+    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char buf[16384];
+    size_t have = 0; int eof = 0, err = 0, skip_eol = 0, stop = 0;
+    while (!eof && !stop) {
+        ssize_t rd = read(fd, buf + have, sizeof buf - have);
+        if (rd < 0) { if (errno == EINTR) continue; err = 1; break; }
+        if (rd == 0) eof = 1;
+        have += (size_t)rd;
+        char *p = buf, *end = buf + have;
+        for (;;) {
+            if (skip_eol) {
+                char *nl = memchr(p, '\n', (size_t)(end - p));
+                if (!nl) { p = end; break; }
+                p = nl + 1; skip_eol = 0;
+                continue;
+            }
+            char *nl = memchr(p, '\n', (size_t)(end - p));
+            if (!nl && !eof && (size_t)(end - p) < sizeof buf) break;
+            char *le = nl ? nl : end;
+            if (le > p) {
+                if (lines) (*lines)++;
+                uintptr_t a = 0, b = 0; const char *q = p;
+                while (q < le && (*q == ' ' || *q == '\t')) q++;
+                if (maps_hex(q, le, &a, &q) && q < le && *q == '-' && maps_hex(q + 1, le, &b, &q) && q < le && (*q == ' ' || *q == '\t')) {
+                    while (q < le && (*q == ' ' || *q == '\t')) q++;
+                    if (q + 3 <= le) {
+                        int prot = (q[0] == 'r' ? PROT_READ : 0) | (q[1] == 'w' ? PROT_WRITE : 0) | (q[2] == 'x' ? PROT_EXEC : 0);
+                        int r = cb(a, b, prot, ctx);
+                        if (r != 0) { if (r < 0) err = 1; stop = 1; break; }
+                    }
+                }
+            }
+            if (!nl) { if (!eof) skip_eol = 1; p = le; break; }
+            p = nl + 1;
+        }
+        size_t rem = (size_t)(end - p);
+        if (rem && p != buf) memmove(buf, p, rem);
+        have = rem;
+    }
+    close(fd);
+    return !err;
+}
+static int snap_cb(uintptr_t a, uintptr_t b, int p, void *ctx) {
+    (void)ctx;
+    if (b <= g_pg_lo) return 0;
+    if (a >= g_pg_hi) return 1;
+    if (g_snap.n && g_snap.r[g_snap.n - 1].prot == p && g_snap.r[g_snap.n - 1].hi == a) { g_snap.r[g_snap.n - 1].hi = b; return 0; }
+    if (g_snap.n == g_snap.cap) { int nc = g_snap.cap ? 2 * g_snap.cap : 4096; prun *nr = realloc(g_snap.r, (size_t)nc * sizeof *nr); if (!nr) return -1; g_snap.r = nr; g_snap.cap = nc; }
+    g_snap.r[g_snap.n++] = (prun){a, b, p};
+    return 0;
+}
 static int snap_read(void) {   // the guest block's runs from the text; caller holds g_snapmu. 0 = no snapshot (none is used until a read succeeds)
     g_snap.ok = 0;
     if (!atomic_load(&g_pblk)) {
@@ -286,20 +354,10 @@ static int snap_read(void) {   // the guest block's runs from the text; caller h
     }
     atomic_fetch_add(&g_snap_reads, 1);
     uint64_t g0 = atomic_load_explicit(&g_pgen, memory_order_acquire);
-    FILE *f = fopen("/proc/self/maps", "re"); if (!f) { atomic_fetch_add(&g_snap_reads, 1); return 0; }
-    char ln[512]; int err = 0, ok = 1; g_snap.n = 0;
-    while (maps_line(f, ln, sizeof ln, &err)) {
-        unsigned long a, b; char pm[8];
-        if (sscanf(ln, "%lx-%lx %7s", &a, &b, pm) != 3 || b <= g_pg_lo) continue;
-        if (a >= g_pg_hi) break;
-        int p = (pm[0] == 'r' ? PROT_READ : 0) | (pm[1] == 'w' ? PROT_WRITE : 0) | (pm[2] == 'x' ? PROT_EXEC : 0);
-        if (g_snap.n && g_snap.r[g_snap.n - 1].prot == p && g_snap.r[g_snap.n - 1].hi == a) { g_snap.r[g_snap.n - 1].hi = b; continue; }
-        if (g_snap.n == g_snap.cap) { int nc = g_snap.cap ? 2 * g_snap.cap : 4096; prun *nr = realloc(g_snap.r, (size_t)nc * sizeof *nr); if (!nr) { ok = 0; break; } g_snap.r = nr; g_snap.cap = nc; }
-        g_snap.r[g_snap.n++] = (prun){a, b, p};
-    }
-    fclose(f);
+    g_snap.n = 0;
+    int ok = prot_maps_scan(snap_cb, NULL, NULL);
     atomic_fetch_add(&g_snap_reads, 1);
-    if (!ok || err) { g_snap.n = 0; return 0; }   // a truncated snapshot would answer "unmapped" for the rest (and the copy would zero those bytes)
+    if (!ok) { g_snap.n = 0; return 0; }   // a truncated snapshot would answer "unmapped" for the rest (and the copy would zero those bytes)
     // A mark of generation g <= g0 took its number before g0 was loaded, after its call (prot_mark runs after the system call; the fetch_add and this acquire load are
     // ordered on g_pgen), so the text read after the load already shows that change: only marks above g0 make the snapshot stale. (With g0 itself the bound, the mark
     // that took g0 made every snapshot read right after it stale: a second read for nothing.)
@@ -364,24 +422,23 @@ static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {
     pthread_mutex_unlock(&g_snapmu);
     return n;
 }
+typedef struct { uintptr_t at, hi; prun *out; int n, max; } text_runs_ctx;
+static int text_runs_cb(uintptr_t a, uintptr_t b, int p, void *vctx) {
+    text_runs_ctx *c = vctx;
+    if (b <= c->at) return 0;
+    if (a >= c->hi) return 1;
+    if (a > c->at) { if (c->n == c->max) return 1; c->out[c->n++] = (prun){c->at, a, -1}; c->at = a; }
+    uintptr_t e = b < c->hi ? b : c->hi;
+    if (c->n && c->out[c->n - 1].prot == p && c->out[c->n - 1].hi == c->at) c->out[c->n - 1].hi = e;
+    else { if (c->n == c->max) return 1; c->out[c->n++] = (prun){c->at, e, p}; }
+    c->at = e;
+    return c->at >= c->hi ? 1 : 0;
+}
 static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max) {
-    FILE *f = fopen("/proc/self/maps", "re"); if (!f) return 0;
-    char ln[512]; int n = 0, err = 0; uintptr_t at = lo;
-    while (at < hi && maps_line(f, ln, sizeof ln, &err)) {
-        g_maps_lines++;
-        unsigned long a, b; char pm[8];
-        if (sscanf(ln, "%lx-%lx %7s", &a, &b, pm) != 3 || b <= at) continue;
-        if (a >= hi) break;
-        if (a > at) { if (n == max) break; out[n++] = (prun){at, a, -1}; at = a; }
-        int p = (pm[0] == 'r' ? PROT_READ : 0) | (pm[1] == 'w' ? PROT_WRITE : 0) | (pm[2] == 'x' ? PROT_EXEC : 0);
-        uintptr_t e = b < hi ? b : hi;
-        if (n && out[n - 1].prot == p && out[n - 1].hi == at) out[n - 1].hi = e; else { if (n == max) break; out[n++] = (prun){at, e, p}; }
-        at = e;
-    }
-    fclose(f);
-    if (err) return 0;
-    if (at < hi && n < max) out[n++] = (prun){at, hi, -1};
-    return at >= hi || (n && out[n - 1].hi == hi) ? n : 0;
+    text_runs_ctx c = {lo, hi, out, 0, max};
+    if (!prot_maps_scan(text_runs_cb, &c, &g_maps_lines)) return 0;
+    if (c.at < hi && c.n < max) out[c.n++] = (prun){c.at, hi, -1};
+    return c.at >= hi || (c.n && out[c.n - 1].hi == hi) ? c.n : 0;
 }
 
 // The swap's protection changes (sw_mprotect: unmarked, failures noted). A swap maps its whole range read-write, so it leaves the range as a snapshot has it only when every
@@ -917,7 +974,7 @@ static void unplace(const seg_t *sp) {
         if ((waited || defer) && !vka_hung() && pool_cache_on() && n <= PCACHE_MAX_ENTRY && resv >= 0 &&
             (resv == 1 || msync((void *)s.lo, 4096, MS_ASYNC) != 0)) {
             int clean_zero = !t_err && !nz_cnt && exact && waited && scanned == n;
-            cached = pcache_put(n, s.alloc_size, s.mem, s.buf, s.bda, vka_fence_last() + 1, clean_zero);
+            cached = pcache_put(n, s.alloc_size, s.mem, s.buf, s.bda, fence, clean_zero);
         }
         if (cached) {
             atomic_fetch_add(&vka_seg_gen, 1);
