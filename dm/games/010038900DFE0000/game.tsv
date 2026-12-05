@@ -9,7 +9,6 @@ program_id	010038900DFE0000
 name	What Remains of Edith Finch
 ipa	EdithFinch.ipa
 app_category	public.app-category.games
-pad_layout	full
 
 # ---- Versions ----
 build	v0	1.0.0	main=e9578a470b1758517b18672d3b5ce1c1	subsdk0=1bfa289d84f5608331f88deedf2005c1	sdk=6bfe1085ed54bdf0dcc5d0ea0262b7c3
@@ -19,7 +18,7 @@ shader_versions	v0
 # ---- Files ----
 modules	main subsdk0 sdk
 romfs_marker	FinchGame/Content/Paks/FinchGame-Switch.pak
-zip_store	.pak:.metallib
+zip_store	.pak
 
 # ---- Memory ----
 # Unreal Engine 4.20 (FMallocBinned3 cut by ue_malloc.py / ue_region.py)
@@ -36,7 +35,7 @@ shader_note	What Remains of Edith Finch shaders
 depth_mode	zero
 
 # ---- Graphics ----
-# Qualcomm system driver crashes on loading screen in libllvm-qgl.so (README.md); suggest Turnip
+# Qualcomm system driver crashes on loading screen on Adreno 750 and hits shader/reflection issues on Adreno 840 (README.md); suggest Turnip
 recommend	driver.id=8	driver=18
 
 # ---- Frame rate ----

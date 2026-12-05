@@ -12,7 +12,7 @@ Base `1.0.0` (`v0`), SDK 7.3.0 (`nnSdk-7_3_0-Release`). Unreal Engine 4.20 on NV
 
 Playable at 60 fps (`fps_target 60` is now enabled by default in `game.tsv`, using the shared Unreal limiter on `t.MaxFPS` and `rhi.SyncInterval`; pass `DM_FPS_TARGET=0` to revert to 30 fps) on Turnip with `DM_VK_DEFER_FREE=1` (#1431). Without `DM_VK_DEFER_FREE=1`, the title/boat sequence drops to 24-33.5 fps due to per-frame NVN memory pool give-back stalls (~3.1 MB pool allocated and finalized every frame).
 
-`depth_mode zero`, `pad_layout full`, and lowercase `shader_groups` (`shaderarchive-global-=global shaderarchive-=game`) in `game.tsv` were aligned with upstream `seedds/nxnative` (MIT).
+`depth_mode zero` and lowercase `shader_groups` (`shaderarchive-global-=global shaderarchive-=game`) in `game.tsv` were aligned with upstream `seedds/nxnative` (MIT).
 
 ### Tested on
 
@@ -36,3 +36,19 @@ Playable at 60 fps (`fps_target 60` is now enabled by default in `game.tsv`, usi
 
 - **Turnip Gen8 V39 (recommended):** Accurate lighting/window reflections and compiles Barbara's comic-book chapter cleanly without shader errors; runs ~45–48 FPS in the house and ~22–26 FPS on the boat (Docked 1x). Minor blue/carpet glitches can occur on Gen8 V39.
 - **Qualcomm System Driver (`0x8034a01b`):** ~35% faster (near-locked 55–60 FPS in the house, ~30–34 FPS on the boat) with no carpet glitches, but lacks `VK_EXT_attachment_feedback_loop_layout` (causing black window reflections and darker shadows) and hits `-13` / `@gl_VertexIndex` shader compiler errors in Barbara's chapter.
+
+## Builds
+
+| Version | Module | Build ID |
+|---|---|---|
+| `1.0.0` (`v0`) | `main` | `e9578a470b1758517b18672d3b5ce1c1` |
+| `1.0.0` (`v0`) | `subsdk0` | `1bfa289d84f5608331f88deedf2005c1` |
+| `1.0.0` (`v0`) | `sdk` | `6bfe1085ed54bdf0dcc5d0ea0262b7c3` |
+
+## Open
+
+- **Qualcomm system driver (`762.41` / `0x802fa029`, Adreno 750):** Crashes on the loading screen (~frame 833-847) in `libllvm-qgl.so+0x463ed4`.
+- **Qualcomm system driver (`0x8034a01b`, Adreno 840):** Lacks `VK_EXT_attachment_feedback_loop_layout` (black window reflections and darker shadows) and hits `-13` / `@gl_VertexIndex` shader compiler errors in Barbara's comic-book chapter.
+- **Turnip Gen8 V39 (Adreno 840):** Minor blue/carpet glitches can occur; Docked 1x drops to ~22–26 FPS on the boat.
+- **Non-1x resolution scale (Adreno 840):** `0.75x` breaks UE4 auto-exposure/lighting; `1.5x` hits Adreno 840 depth-blit limitations and replay-queue timing crashes.
+- **Memory layout (`game.tsv`):** Uses the `ue_malloc.py` / `ue_region.py` Unreal Engine 4.20 layout (`mem_reserve 0x1028000000`, `app_pool 0xCD500000`); `dm/games/010038900DFE0000/pso_manifest.tsv` is still the provisional header.
