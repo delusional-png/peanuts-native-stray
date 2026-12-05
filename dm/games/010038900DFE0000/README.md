@@ -21,3 +21,18 @@ Playable at 60 fps (`fps_target 60` is now enabled by default in `game.tsv`, usi
   - 22.5 min (`78,607` frames) with `DM_VK_DEFER_FREE=1`, `DM_VK_TBUF_COPY=0`, `DM_UE_TEXTURE_POOL=1000`, `DM_THERMAL_CAP=1`: **59.2 fps median** (87.6% of windows >=58 fps), `footprint` 2,281 MiB, 839 graphics + 13 compute pipelines, 0 audio underruns, clean save commit.
 - **Qualcomm system driver (`762.41` / `0x802fa029`, compiler `E031.45.02.26`):**
   - Crashes on the loading screen (~frame 833-847) with `SIGSEGV addr=0x48` (`x0=0`) in `libllvm-qgl.so+0x463ed4`.
+
+#### Adreno 840 (Android 16, Docked 1x & Handheld 1x, 60 FPS)
+
+##### Resolution Scale
+
+**1x scale is required.**
+
+- **`0.75x`:** Breaks UE4 auto-exposure/lighting (everything renders too dark on both Qualcomm System and Turnip).
+- **`1.5x`:** Hits Adreno 840 depth-blit limitations and replay-queue timing crashes.
+- Use **Handheld 1x (720p)** instead of `0.75x` if higher FPS is needed.
+
+##### Driver Trade-offs (`game.tsv` recommends Turnip over Qualcomm System)
+
+- **Turnip Gen8 V39 (recommended):** Accurate lighting/window reflections and compiles Barbara's comic-book chapter cleanly without shader errors; runs ~45–48 FPS in the house and ~22–26 FPS on the boat (Docked 1x). Minor blue/carpet glitches can occur on Gen8 V39.
+- **Qualcomm System Driver (`0x8034a01b`):** ~35% faster (near-locked 55–60 FPS in the house, ~30–34 FPS on the boat) with no carpet glitches, but lacks `VK_EXT_attachment_feedback_loop_layout` (causing black window reflections and darker shadows) and hits `-13` / `@gl_VertexIndex` shader compiler errors in Barbara's chapter.
