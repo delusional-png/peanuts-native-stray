@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path.cwd() if (Path.cwd() / "dm" / "games").is_dir() else Path(__file__).resolve().parents[1]
 SKIP_DIRS = {'__pycache__', '.DS_Store', 'bin', 'obj'}
 SKIP_GAME_FILES = {'vk_prewarm.bin', 'vk_programs.bin', '.DS_Store'}
 VSYNC_KINDS = {'VSYNCS_I32', 'MIN_VSYNCS_I32', 'STEPS_I32', 'EXTRA_VSYNCS_U8', 'MODE_U32', 'TICKS_U32'}
