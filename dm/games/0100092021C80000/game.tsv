@@ -30,6 +30,9 @@ app_pool	0xCD500000
 # the NPDM declares 80 MB of system resource
 sys_resource	0x5000000
 
+# ---- Rendering ----
+push_desc_qcom_old	off
+
 # ---- Shader split ----
 depth_mode	zero
 shader_groups	/movies/=movies /.nrr/=nrr /nro/=nro
