@@ -37,3 +37,7 @@ push_desc_qcom_old	off
 depth_mode	zero
 shader_groups	/movies/=movies /.nrr/=nrr /nro/=nro
 shader_note	0100092021C80000 shaders (provisional profile)
+
+# ---- Test performance toggles ----
+option	DM_VK_NO_FB_LOOP	Tile-memory fast path (no feedback loop)	Keep 1080p feedback passes in fast tile memory on Turnip (test for glitches)	restart
+option	DM_VK_NO_OCCLUSION	Skip occlusion queries	Skip GPU samples-passed queries (may help or hurt depending on scene)	restart
