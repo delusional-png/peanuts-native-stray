@@ -109,7 +109,7 @@ jobs:
           if [ -f "$HOME/.android/debug.keystore" ]; then
             BT="$ANDROID_HOME/build-tools/36.0.0"
             for f in out/*.apk; do
-              "$BT/zipalign" -f -p 4 "$f" "${f}.aligned"
+              "$BT/zipalign" -f -P 16 4 "$f" "${f}.aligned"
               "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --out "$f" "${f}.aligned"
               rm -f "${f}.aligned"
               "$BT/apksigner" verify --print-certs "$f" | grep -i sha-256
