@@ -69,7 +69,6 @@ jobs:
 
       - name: Set up Packer Python 3.14
         run: |
-          curl -Ls https://micro.mamba.pm/api/micromamba/linux-aarch64/latest | tar -xvj -C /usr/local/bin --strip-components=1 bin/micromamba || \
           curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj -C /usr/local/bin --strip-components=1 bin/micromamba
           micromamba create -y -p "$HOME/pn-env" -f android/environment.yml
           "$HOME/pn-env/bin/python" -m pip install -q fonttools
