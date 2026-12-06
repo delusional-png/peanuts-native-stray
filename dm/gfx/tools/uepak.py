@@ -289,11 +289,8 @@ def code_keys(img, lo):
         if a is not None and b is not None and a + 16 <= len(img) and b + 16 <= len(img): out.append(img[a:a + 16] + img[b:b + 16])
     return out
 
-def find_key(img, lo, hi, pak, first=()):
-    """The AES key that decrypts the index start to a short mount point: one of first (a key another pak of the game opened with), one main's code stores from two 16-byte literals
-    (code_keys), else one of main's 32-byte windows (read-only and data segments, 4-aligned, at least 20 distinct bytes)"""
-    with open(pak, 'rb') as f:
-        _, ioff, _, _, _ = footer(f); f.seek(ioff); blk = f.read(16)
+def _find_key_for_block(img, lo, hi, blk, first=()):
+    """The AES key that decrypts a 16-byte index or directory-index start block to a short mount point."""
     def opens(k):   # the index starts with its mount point, an FString: length with the NUL (< 512), then a path from "." or "/": "../../../", or "/" in the empty paks beside
         d = aes_decrypt(k, blk)   # IoStore containers (DRAGON BALL Sparking! ZERO's pakchunk1-17); the 12 bytes the block holds are printable up to the NUL
         n = struct.unpack_from('<i', d)[0]
@@ -309,22 +306,36 @@ def find_key(img, lo, hi, pak, first=()):
         if len(set(w)) >= 20 and opens(w): return w
     return None
 
+def find_key(img, lo, hi, pak, first=()):
+    """The AES key that decrypts the index start to a short mount point: one of first (a key another pak of the game opened with), one main's code stores from two 16-byte literals
+    (code_keys), else one of main's 32-byte windows (read-only and data segments, 4-aligned, at least 20 distinct bytes)"""
+    with open(pak, 'rb') as f:
+        _, ioff, _, _, _ = footer(f); f.seek(ioff); blk = f.read(16)
+    return _find_key_for_block(img, lo, hi, blk, first=first)
+
 class Keys:
     """The AES keys of a game's paks, from its mains (the ExeFS main of each version, base game first): keys(pak) → None for a pak whose index is not encrypted, else the key find_key finds,
     trying each main in turn; ValueError when none opens it. Each main is loaded once, at the first encrypted pak, and a key found is tried first on the next pak, so a game's
     second pak or version does not search main again (the shader code archives, job; the paks with the shaders inline, shader_split.py ue_legacy_jobs)"""
     def __init__(self, mains):
         self.mains, self.imgs, self.found = list(mains), {}, []
-    def __call__(self, pak):
-        with open(pak, 'rb') as f: enc = footer(f)[0]
-        if not enc: return None
+    def for_block(self, blk):
+        """Find and cache an AES key in mains that decrypts a 16-byte index/directory-index start block, or None."""
         for m in self.mains:
             if m not in self.imgs: self.imgs[m] = nso_image(m)
             img, lo, hi = self.imgs[m]
-            k = find_key(img, lo, hi, pak, first=self.found)
+            k = _find_key_for_block(img, lo, hi, blk, first=self.found)
             if k:
                 if k not in self.found: self.found.append(k)
                 return k
+        return None
+    def __call__(self, pak):
+        with open(pak, 'rb') as f:
+            enc, ioff = footer(f)[:2]
+            if not enc: return None
+            f.seek(ioff); blk = f.read(16)
+        k = self.for_block(blk)
+        if k: return k
         raise ValueError(f'{pak}: the index is encrypted and no key in main (a 32-byte window or two 16-byte literals its code stores together) decrypts it')
 
 class Pak:
@@ -563,6 +574,7 @@ class Toc:
         o += mlen * nmeth
         # the directory index follows unless a signature comes first (flag 4); an encrypted container's (flag 2) is encrypted with the data's key (DRAGON BALL Sparking! ZERO), b'' without it
         d = b[o:o + dsz] if b[80] & 8 and not b[80] & 4 else b''
+        self._raw_dir_index = d if d and self.encrypted else b''
         self.dir_index = (aes_decrypt(key, d + bytes(-len(d) % 16))[:len(d)] if key else b'') if d and self.encrypted else d
         self.index = {c: i for i, c in enumerate(self.ids)}; self.files = {}
     def of_type(self, t):
@@ -664,14 +676,42 @@ def mount_order(path):
     m = re.search(r'(?:_(\d+))?_P\.utoc$', os.path.basename(path), re.IGNORECASE)
     return (1, int(m.group(1) or 0), path) if m else (0, 0, path)
 
-def io_tocs(romfs):
+def _toc_key(p, t, keys):
+    """Find the AES key for an encrypted IoStore TOC via its sibling/folder .pak, cached keys, or raw directory index."""
+    def try_pak(pak_path):
+        try: return keys(pak_path)
+        except (OSError, ValueError, struct.error): return None
+    beside = p[:-5] + '.pak'
+    if os.path.exists(beside):
+        k = try_pak(beside)
+        if k: return k
+    folder = os.path.dirname(p)
+    for f in sorted(os.listdir(folder)):
+        if f.endswith('.pak'):
+            cand = os.path.join(folder, f)
+            if cand != beside:
+                k = try_pak(cand)
+                if k: return k
+    found = getattr(keys, 'found', ())
+    if found: return found[0]
+    if len(getattr(t, '_raw_dir_index', b'')) >= 16 and hasattr(keys, 'for_block'):
+        return keys.for_block(t._raw_dir_index[:16])
+    return None
+
+def io_tocs(romfs, keys=None):
     """Every IoStore container under the RomFS, in mount order (mount_order): the base game's, then its patch chunks. A shader library's groups may live in any of them. TOC metadata needs no
     key; Toc.read refuses encrypted data when a selected library or group would have to be read"""
     out = []
     for dp, _, fs in os.walk(romfs):
         for f in fs:
             if not f.endswith('.utoc'): continue
-            try: out.append(Toc(os.path.join(dp, f)))
+            p = os.path.join(dp, f)
+            try:
+                t = Toc(p)
+                if t.encrypted and keys is not None:
+                    k = _toc_key(p, t, keys)
+                    if k: t = Toc(p, key=k)
+                out.append(t)
             except (OSError, ValueError, struct.error): pass
     return sorted(out, key=lambda t: mount_order(t.path))
 
@@ -761,7 +801,7 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
     Oodle-compressed, two layers, so they need decode (OodleHost: the game's decoder over a pipe) rather than the job"""
     os.makedirs(os.path.join(work, 'archives'), exist_ok=True)
     keys = Keys([main_nso]); listing, recs = [], []
-    tocs = io_tocs(romfs)
+    tocs = io_tocs(romfs, keys=keys)
     libs = [t for t in tocs if t.of_type(IO_SHADER_LIBRARY)]
     if libs and not decode: raise ValueError(f'{libs[0].path}: IoStore shader libraries need the game\'s decoder (decode)')
     names = archive_names(romfs)
