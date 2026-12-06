@@ -4,16 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to build (dev for existing profiles, or your profile branch)'
+        description: 'Primary branch to build (e.g. new-game-0100092021c80000 or dev)'
         required: true
         default: 'dev'
         type: string
+      extra_branches:
+        description: 'Optional comma-separated extra branches to merge before building (e.g. fix-tr-host,feat-tiger-shaders)'
+        required: false
+        default: ''
+        type: string
       title_id:
-        description: '16-char uppercase Title ID (e.g. 01009320084A4000)'
+        description: '16-char uppercase Title ID (e.g. 0100092021C80000)'
         required: true
         type: string
       app_label:
-        description: 'Test app name on tablet'
+        description: 'Test app name on device'
         required: true
         default: 'Peanuts Test'
         type: string
@@ -22,10 +27,27 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout target branch
+      - name: Checkout primary branch
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - name: Merge optional extra branches
+        if: ${{ inputs.extra_branches != '' }}
+        env:
+          EXTRA_BRANCHES: ${{ inputs.extra_branches }}
+        run: |
+          git config user.name "NativeForge CI"
+          git config user.email "nativeforge@local"
+          IFS=',' read -ra BRANCHES <<< "$EXTRA_BRANCHES"
+          for raw in "${BRANCHES[@]}"; do
+            b=$(echo "$raw" | xargs)
+            [ -z "$b" ] && continue
+            echo "==> Fetching & merging origin/$b ..."
+            git fetch origin "$b"
+            git merge --no-edit "origin/$b"
+          done
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -47,6 +69,7 @@ jobs:
 
       - name: Set up Packer Python 3.14
         run: |
+          curl -Ls https://micro.mamba.pm/api/micromamba/linux-aarch64/latest | tar -xvj -C /usr/local/bin --strip-components=1 bin/micromamba || \
           curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj -C /usr/local/bin --strip-components=1 bin/micromamba
           micromamba create -y -p "$HOME/pn-env" -f android/environment.yml
           "$HOME/pn-env/bin/python" -m pip install -q fonttools
