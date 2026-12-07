@@ -37,6 +37,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** [FINAL FANTASY X/X-2 HD Remaster](../../dm/games/0100BC300CB48000/README.md); base and both supplied DLC packs yield 5,752 unique shaders.
 - **Check:** `test_vbf.py` covers raw and zlib blocks, shared/missing members, truncation, unaligned effects, loose shader keys and inconsistent lengths. All 5,752 programs translate on the Mac.
 
+### Telltale `.ttarch2` archives
+
+- **Cause:** Telltale Tool's `.ttarch2` containers (`NCTT` / `4ATT` header followed by a `ZCTT` table of chunked Deflate streams) pack `.t3fxpack` shader blobs where each NVN control section sits beside its code area, and 24 compute shaders omit the `CS_MAGIC` header.
+- **Fix:** `shader_split.py` splits `ZCTT` chunk ranges (`ttarch2_jobs`), inflates overlapping chunk windows (`ttarch2_shaders`), and pairs each control section with its adjacent code area, accepting headerless compute code at `c - k - 4` when the control section's thread-group size (`+0x748`) is non-zero.
+- **Found on:** [The Walking Dead: The Complete First Season](../../dm/games/010029200B6AA000/README.md) 1.0.1: 70,466 shaders (69,566 pixel, 876 vertex, 24 compute) from `WDG_nx_Shaders_mem.ttarch2`.
+- **Check:** `dm/tools/tests/test_split_ttarch2.py`: synthetic `NCTT`/`4ATT`/`ZCTT` archive holding one graphics record and one headerless compute record, plus rejection of non-`NCTT` input.
+
 ### Diablo III's console packages
 <!-- PEANUTS: Diablo III shader package support. -->
 
