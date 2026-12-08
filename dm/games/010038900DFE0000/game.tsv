@@ -1,0 +1,42 @@
+# Game profile of What Remains of Edith Finch (Switch, base 1.0.0 / v0), Unreal Engine 4.20, SDK 7.3.0, NVN.
+# Format: see dm/games/README.md
+
+# ---- Identity ----
+title_id010038900DFE0000
+program_id010038900DFE0000
+
+# ---- App ----
+nameWhat Remains of Edith Finch
+ipaEdithFinch.ipa
+app_categorypublic.app-category.games
+
+# ---- Versions ----
+buildv01.0.0main=e9578a470b1758517b18672d3b5ce1c1subsdk0=1bfa289d84f5608331f88deedf2005c1sdk=6bfe1085ed54bdf0dcc5d0ea0262b7c3
+packagev0
+shader_versionsv0
+
+# ---- Files ----
+modulesmain subsdk0 sdk
+romfs_markerFinchGame/Content/Paks/FinchGame-Switch.pak
+zip_store.pak
+
+# ---- Memory ----
+# Unreal Engine 4.20 (FMallocBinned3 cut by ue_malloc.py / ue_region.py)
+mem_reserve0x1028000000
+mem_alias0x1000000000
+# 80 MB system resource from the game's NPDM
+sys_resource0x5000000
+
+# ---- Shader split ----
+shader_groupsshaderarchive-global-=global shaderarchive-=game
+shader_noteWhat Remains of Edith Finch shaders
+# The game sets the NVN near plane to zero during startup
+depth_modezero
+
+# ---- Graphics ----
+# Qualcomm system driver crashes on loading screen on Adreno 750 and hits shader/reflection issues on Adreno 840 (README.md); suggest Turnip
+recommenddriver.id=8driver=18
+
+# ---- Frame rate ----
+# Shared Unreal limiter finds t.MaxFPS and rhi.SyncInterval by name
+fps_target60
