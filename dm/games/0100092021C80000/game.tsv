@@ -2,38 +2,38 @@
 # Format: see dm/games/README.md
 
 # ---- Identity ----
-title_id0100092021C80000
-program_id0100092021C80000
+title_id	0100092021C80000
+program_id	0100092021C80000
 
 # ---- App ----
-nameTomb Raider: Definitive Edition
-ipaTombRaiderDE.ipa
-app_categorypublic.app-category.games
+name	Tomb Raider: Definitive Edition
+ipa	TombRaiderDE.ipa
+app_category	public.app-category.games
 
 # ---- Versions ----
-buildv655361.0.1main=2a4a71e176daa3566d7551d8165473c7subsdk1=df7a3960c74c3a4803f826c587153252
-packagev65536
-shader_versionsv65536
+build	v65536	1.0.1	main=2a4a71e176daa3566d7551d8165473c7	subsdk1=df7a3960c74c3a4803f826c587153252
+package	v65536
+shader_versions	v65536
 
 # ---- Files ----
 # not loaded, main takes nothing from them the host does not supply: subsdk0 (GLSLC), subsdk2 (?)
-modulesmain subsdk1
-romfs_markerPriority0.001.tiger
-zip_store.bik:.bk2:.nro:.tiger
+modules	main subsdk1
+romfs_marker	Priority0.001.tiger
+zip_store	.bik:.bk2:.nro:.tiger
 
 # ---- Memory ----
 # the NPDM declares 80 MB of system resource (virtual address memory) and main never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself
-mem_reserve0x140000000
-mem_alias0x118000000
-mem_stack0x10000000
-app_pool0xCD500000
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
 # the NPDM declares 80 MB of system resource
-sys_resource0x5000000
+sys_resource	0x5000000
 
 # ---- Rendering ----
-push_desc_qcom_oldoff
+push_desc_qcom_old	off
 
 # ---- Shader split ----
-depth_modezero
-shader_groups/movies/=movies /.nrr/=nrr /nro/=nro
-shader_noteTomb Raider: Definitive Edition shaders
+depth_mode	zero
+shader_groups	/movies/=movies /.nrr/=nrr /nro/=nro
+shader_note	Tomb Raider: Definitive Edition shaders
