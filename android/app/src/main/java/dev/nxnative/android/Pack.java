@@ -101,11 +101,26 @@ final class Pack {
 
     /**
      * A program pack's DM_ROMFS_PROGRAM_&lt;i&gt; values for a dump folder: each romfs_program row's folder (relative to the dump, as pack_android.py writes it) when
-     * it is there; empty for another pack or a .nup (which holds program 0 only)
+     * it is there; for a .nup (PEANUTS: NUP.md, Programs), each row's package of this .nup when it has it with a RomFS (&lt;the .nup&gt;:&lt;selector&gt;/romfs);
+     * empty for another pack
      */
     Map<Integer, String> romfsProgramPaths(File game) {
         Map<Integer, String> out = new LinkedHashMap<>();
-        if (program == 0 || Nup.isNup(game)) return out;
+        if (program == 0) return out;
+        if (Nup.isNup(game)) {
+            try {
+                Nup n = Nup.open(game);
+                for (Map.Entry<Integer, String> e : romfsProgram.entrySet()) {
+                    Nup.Ref r;
+                    try { r = Nup.parse(e.getValue()); } catch (IllegalArgumentException x) { continue; }
+                    Nup.Pkg p = r == null || r.selector == null ? null : n.find(r.selector);
+                    if (p != null && p.romfsDir != Nup.NONE) out.put(e.getKey(), Nup.spec(game, r.selector, "romfs"));
+                }
+            } catch (IOException x) {
+                // unreadable: the host goes without them, as for a missing folder
+            }
+            return out;
+        }
         for (Map.Entry<Integer, String> e : romfsProgram.entrySet()) {
             File d = new File(game, e.getValue());
             if (d.isDirectory()) out.put(e.getKey(), d.getPath());
@@ -227,11 +242,23 @@ final class Pack {
         return out;
     }
 
+    /**
+     * PEANUTS: the shader inputs digest of the build kit the pack was built with, as its record names it (&lt;pack&gt;/kit/kit.tsv, Kits.keep), null without one.
+     * A kit fix with new shader tables then counts from the build that takes it, and the library stays current for the kit it was made from until then
+     */
+    static String keptInputs(File dir) {
+        try {
+            for (String l : Files.readAllLines(new File(dir, "kit/kit.tsv").toPath(), StandardCharsets.UTF_8))
+                if (l.startsWith("shader_inputs\t") && l.length() > 14) return l.substring(14).trim();
+        } catch (IOException e) { /* no record: a bundled APK's pack, or one built before kits */ }
+        return null;
+    }
+
     /** Why the game (titleId) would draw nothing with this pack folder, in one sentence; null when it has this APK's shader library built from that game's profile */
     static String libraryProblem(File dir, String titleId) {
         Profile prof = Profile.of(titleId);
         if (guestVulkan(titleId)) return embeddedShaders(dir, prof);  // PEANUTS: do not accept an unrelated shader library.
-        String inputs = prof == null ? "unknown" : prof.shaderInputs;
+        String kit = keptInputs(dir), inputs = kit != null ? kit : prof == null ? "unknown" : prof.shaderInputs;   // PEANUTS: those of the build kit the pack was built with
         File lib = libraryOf(dir);
         if (lib != null) {
             // Current only with the stamp of this APK's profile inputs, as pack_android.py's library_current asks: a library built from other shader tables
@@ -254,8 +281,8 @@ final class Pack {
                 }
             }
             if (inputs.equals(st.get("inputs"))) return null;
-            return "The pack's shader library was built from other shader tables (inputs " + st.get("inputs") + ") than this app's (" + inputs
-                    + "): its shaders need making again.";
+            return "The pack's shader library was built from other shader tables (inputs " + st.get("inputs") + ") than " + (kit != null ? "its build kit's" : "this app's")
+                    + " (" + inputs + "): its shaders need making again.";
         }
         List<String> have = libraryVersions(dir);
         String need = BuildConfig.NX_DMSH_VK_CHAIN;
@@ -474,7 +501,7 @@ final class Pack {
      * identical code, so the pack plays it as it is; another build is not found here, and BuildCheck refuses it
      */
     String gameVersion(File game) {
-        if (program > 0) return programSelector();   // a program pack: its program/<n> folder (BuildCheck.module reads it), not one of program 0's versions
+        if (program > 0) return programSelector();   // a program pack: its program/<n> folder or .nup packages (BuildCheck.mod reads them), not one of program 0's versions
         long v = DumpLayout.versionWith(game, BuildCheck.builds(this));
         return v >= 0 ? String.valueOf(v) : version;
     }
