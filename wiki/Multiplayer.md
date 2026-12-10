@@ -4,6 +4,10 @@
 
 Several devices play a game's local wireless mode together, as two Switch consoles in one room do: each player with their own device, copy of the game and save, one hosting a room, on the same Wi-Fi or one phone's hotspot. Start the game with **Play** and open its local play as on a Switch: creating a room there makes yours, and looking for rooms finds the others' on the same Wi-Fi. The quick menu's **Players** tab shows the rooms nearby and takes a room code; **Host a room** and **Join a room** on the game's **Peanuts Local** tile work too. Tested: Mario Kart 8 Deluxe 4.0.1. The full guide (what you need, which games, hosting, joining, the in-game **Players** tab, what to do when something goes wrong): [Peanuts Local](https://github.com/igawa6/peanuts-native/blob/main/peanuts/docs/multiplayer/local/README.md).
 
+## Peanuts Online: play a game's own online mode <!-- PEANUTS -->
+
+A game plays its own online mode on [Nextendo Network](https://nextendo.network), an independent community service: in Mario Kart 8 Deluxe, Online Play's worldwide and regional races against everyone on Nextendo. Each Peanuts user connects their own Nextendo account under Settings, Users (the sign-in is on nextendo.network, never in Peanuts); the game's **Peanuts Online** area says whether it goes online and why not. The game needs the version Nextendo plays it at and no mods or cheats. Tested: Mario Kart 8 Deluxe 4.0.1. The full guide (what you need, connecting an account, the game page, the quick menu, who sees what, known limits): [Peanuts Online](https://github.com/igawa6/peanuts-native/blob/main/peanuts/docs/multiplayer/online/README.md).
+
 Pokémon Pokopia (`0400A3A01EE4C000`) has multiplayer: you can visit another player's world. On Banana Native this is **Link Play**, an experimental way to join a game hosted on a PC. It does not use Nintendo online services, and the phone can join only; it cannot host yet.
 
 ## What works

@@ -63,6 +63,8 @@ CONTROLLER = ("M7 7h10c2.8 0 4.5 2.5 4.5 6v2.5c0 2.3-1.5 3.5-3 3.5-1.5 0-2.3-1-3
 TOP_SCREEN = rrect(2.5, 3, 19, 8.5, 2.5)
 BOTTOM_SCREEN = rrect(4.5, 13.5, 15, 7.5, 2.5)
 FOLDER = "M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"
+# A five-pointed star (a favorite)
+STAR = "M12 3.3L14.29 9.44L20.84 9.73L15.71 13.81L17.47 20.12L12 16.5L6.53 20.12L8.29 13.81L3.16 9.73L9.71 9.44Z"
 
 ICONS = {
     # Marks: shells only
@@ -234,6 +236,10 @@ ICONS = {
     "touch_controls": [("s", rrect(1.75, 6, 20.5, 12, 3)), ("s", "M7.25 9.75v4.5M5 12h4.5"), ("k", circle(16.75, 12, 2.2))],
     "eye": [("s", "M2.5 12c2.2-4 5.5-6 9.5-6s7.3 2 9.5 6c-2.2 4-5.5 6-9.5 6s-7.3-2-9.5-6Z"), ("k", circle(12, 12, 2.6))],
     "eye_off": [("s", "M2.5 12c2.2-4 5.5-6 9.5-6s7.3 2 9.5 6c-2.2 4-5.5 6-9.5 6s-7.3-2-9.5-6Z"), ("s", "M4.5 20 19.5 4")],   # eye, struck through
+    # Peanuts Online's friends: a favorite, no longer one, and a player blocked
+    "star": [("s", STAR), ("k", circle(12, 12.9, 1.6))],
+    "star_off": [("s", STAR), ("s", "M4.5 20 19.5 4")],   # star, struck through
+    "block": [("s", circle(12, 12, 8.5)), ("s", "M6 18 18 6")],
     "haptics": [("k", circle(12, 12, 2.2)), ("s", circle(12, 12, 5)), ("s", "M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8")],   # a touch, and what it sends back
     "motion": [("s", "M2.75 19.5C3.3 9 8.6 9 9.5 19.5C10 15.4 11.2 13.2 13.2 12.3"), ("s", circle(17, 8.25, 4)), ("k", circle(17, 8.25, 1.8))],   # a ball bouncing on
     "kit": [("s", rrect(2.75, 8, 18.5, 11.5, 2.5)), ("s", "M8.5 8V6.25a1.75 1.75 0 0 1 1.75-1.75h3.5a1.75 1.75 0 0 1 1.75 1.75V8M2.75 13h6.5M14.75 13h6.5"), ("k", rrect(10.4, 11.25, 3.2, 3.6, 0.9))],   # a build kit: a tool box

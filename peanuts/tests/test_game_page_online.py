@@ -38,6 +38,15 @@ class Wiring(unittest.TestCase):
         for icon in ('pi_globe.xml', 'pi_peanuts_local.xml', 'pi_peanuts_online.xml'):
             self.assertTrue((ROOT / 'android/app/src/peanuts/res/drawable' / icon).is_file(), icon)
 
+    def test_friends_playing_now(self):
+        a = src('online/OnlineArea.java')
+        self.assertIn('friendsNow(a, body, uid, titleId, again);', a)
+        self.assertIn('if (!Nextendo.granted(a, uid, NextendoFriends.SCOPE)) return;', a, 'only with the friends scope')
+        self.assertIn('if (x.presence != null && x.presence.status == 2 && titleId.equalsIgnoreCase(x.presence.titleId))', a, 'only friends playing this title')
+        self.assertIn('if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, key, again);', a, 'a lay reads again at most once a minute')
+        self.assertIn('if (!readingFriends.add(key)) return;', a, 'one read at a time')
+        self.assertIn('static final long FRIENDS_MS = 60_000;', a)
+
     def test_area(self):
         a = src('online/OnlineArea.java')
         self.assertIn('PUi.add(body, PUi.section(a, NextendoText.SECTION), 18);', a, 'Nextendo is a section of Peanuts Online')

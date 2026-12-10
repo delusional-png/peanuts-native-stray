@@ -9,7 +9,14 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 - **What it does:** the touch buttons over the game. **Auto** (default) draws nothing while a gamepad is connected, **On** always draws them, **Off** never. For every game.
 - **When to toggle:** Off if the controls get in the way and you play with a controller.
 - **Show / hide button** (a switch): the small button at the top centre that hides the on-screen controls. Default on. A long press on it opens the quick menu.
-- In the quick menu (Controls tab): **Opacity**, **Size** (60 to 150 %), **Vibrate on press**, **Show the log over the game**, **Show / hide button (top centre)**, **Reset the controls**, **Edit the controls layout…** (drag a group to move it; a second finger resizes it, 50 to 200 %; the layout is kept per screen shape, so a foldable keeps one layout per screen) and **Position (this screen)** for the picture: Top, Centre, Bottom. <!-- PEANUTS: in-game menus -->
+- In the quick menu (Controls tab): **Opacity**, **Size** (60 to 150 %), **Vibrate on press**, **Show the log over the game**, **Show / hide button (top centre)**, **Reset the controls**, **Edit the controls layout…** (below) and **Position (this screen)** for the picture: Top, Centre, Bottom. <!-- PEANUTS: in-game menus -->
+- **Edit the controls layout…** opens the editor over the game. Every button, stick and the D-pad is placed on its own:
+  - Drag a control to move it. Put a second finger down to resize it.
+  - Tap a control for its bar: **Size** (0.5× to 4.0×), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
+  - The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
+  - Along the top: **Undo**, **Grid** (a dragged control snaps to a 16 dp grid; on by default), **Buttons** (a switch for each control, and **Show all**), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**.
+  - Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own.
+- **What to expect after an update:** a screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, - and + in the bottom corners. Portrait has its own default under the picture.
 
 ## Screen rotation
 - **What it does:** **Landscape** (default) or **Automatic**, for the game screen.
@@ -44,4 +51,4 @@ Each connected gamepad is a player of its own. The quick menu's **Controllers > 
 
 ## Sources
 
-`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).
+`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `dev/peanuts/touch/` (the layout, its defaults, the move-over and the editor), `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).

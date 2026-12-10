@@ -107,6 +107,20 @@ public final class NextendoTextJvmTest {
         for (NextendoText.Connection cn : NextendoText.Connection.values()) { rules(cn.pill); rules(cn.line); }
         for (String x : new String[] {NextendoText.CARD_ON, NextendoText.CARD_OFF, NextendoText.RESTART, NextendoText.RESTART_LINE, NextendoText.SIGN_IN_FIRST,
                 NextendoText.cardAccount(user), NextendoText.cardAccount(null), NextendoText.cardFlag("Germany"), NextendoText.cardFlag(null)}) rules(x);
+        String lena = "Lena", code = "SW-1234-5678-9012";
+        for (String x : new String[] {NextendoText.playing("Mario Kart 8 Deluxe"), NextendoText.playing(null), NextendoText.yourCode(code), NextendoText.sendTitle(code),
+                NextendoText.acceptTitle(lena), NextendoText.declineTitle(lena), NextendoText.unblockTitle(lena), NextendoText.favoriteTitle(lena, true),
+                NextendoText.favoriteTitle(lena, false), NextendoText.removeTitle(lena), NextendoText.removeText(lena), NextendoText.blockTitle(lena),
+                NextendoText.blockText(lena)}) rules(x);
+        for (long d : new long[] {-1, 0, 1, 3, 7, 400}) rules(NextendoText.playedLine(7 * 3600, NextendoText.lastPlayed(d, "Jan 5, 2026")));
+        rules(NextendoText.playedLine(0, null));
+        check(NextendoText.playedLine(7 * 3600, NextendoText.lastPlayed(1, "x")).equals("7 hours, last played yesterday"), "yesterday");
+        check(NextendoText.lastPlayed(30, "Jan 5, 2026").equals("on Jan 5, 2026"), "a date as the phone writes it");
+        for (String o : new String[] {"NETWORK", "UNAVAILABLE", "WAITING", "NOT_GRANTED", "SIGNED_OUT", "SIGN_IN_AGAIN", "APP_SUSPENDED", "REFUSED"})
+            for (int c : new int[] {0, 400, 404, 409, 500}) for (int k : new int[] {NextendoText.TROUBLE_LIST, NextendoText.TROUBLE_CHANGE, NextendoText.TROUBLE_REQUEST}) rules(NextendoText.trouble(o, c, k));
+        check(NextendoText.trouble("REFUSED", 404, NextendoText.TROUBLE_REQUEST).contains("friend code") && !NextendoText.trouble("REFUSED", 400, NextendoText.TROUBLE_CHANGE).contains("friend code"),
+                "the friend code's words only for a request");
+        for (String x : new String[] {NextendoText.profileFlagTitle("Germany"), NextendoText.profileFlagDone("Germany")}) rules(x);
         System.out.println("ok");
     }
 }

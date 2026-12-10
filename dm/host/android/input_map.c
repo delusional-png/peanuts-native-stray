@@ -58,6 +58,12 @@ int nxin_map_parse(nxin_map *m, const char *spec, char *bad, size_t nbad) {
     }
     return took;
 }
+void nxin_map_over(nxin_map *out, const nxin_map *base, const nxin_map *own) {
+    nxin_map m;
+    if (base) m = *base; else memset(&m, 0, sizeof m);
+    for (int i = 0; own && i < NXIN_SRC_N; i++) if (own->set & (1u << i)) { m.to[i] = own->to[i]; m.set |= 1u << i; }
+    *out = m;
+}
 static uint64_t mapped(const nxin_map *m, int src, uint64_t def) { return m && src >= 0 && (m->set & (1u << src)) ? m->to[src] : def; }
 uint64_t nxin_pad_button(const nxin_pad *p, int k, int labelled) { return mapped(p->map, nxin_src_of_key(k), nxin_key_button(k, labelled)); }
 int nxin_pad_key(nxin_pad *p, int k, int down, int labelled) {
@@ -89,10 +95,12 @@ int nxin_pad_axes(nxin_pad *p, const int *axes, const float *v, int n) {
     return used;
 }
 // PEANUTS(upstream-candidate) begin
-void nxin_stick_ex(float x, float y, float dz, float adz, int32_t *ox, int32_t *oy) {
+void nxin_stick_ex(float x, float y, float dz, float adz, int32_t *ox, int32_t *oy) { nxin_stick_range(x, y, dz, adz, 1, ox, oy); }
+void nxin_stick_range(float x, float y, float dz, float adz, float range, int32_t *ox, int32_t *oy) {
     if (!(dz >= 0)) dz = 0; if (dz > 0.9f) dz = 0.9f;
     if (!(adz >= 0)) adz = 0; if (adz > 0.9f) adz = 0.9f;
-    x = clamp1(x); y = clamp1(y);
+    if (!(range >= 0.5f)) range = range > 0 ? 0.5f : 1; if (range > 1.5f) range = 1.5f;
+    x = clamp1(x / range); y = clamp1(y / range);   // a stick that never reaches its edge reaches full tilt at range
     float m = sqrtf(x * x + y * y);
     if (m <= dz || m == 0) { *ox = *oy = 0; return; }
     float t = (m - dz) / (1 - dz); if (t > 1) t = 1;
@@ -101,6 +109,10 @@ void nxin_stick_ex(float x, float y, float dz, float adz, int32_t *ox, int32_t *
 }
 void nxin_stick(float x, float y, float dz, int32_t *ox, int32_t *oy) { nxin_stick_ex(x, y, dz, 0, ox, oy); }
 void nxin_pad_out_ex(nxin_pad *p, float dz, float anti_l, float anti_r, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
+    nxin_sticks k = {{dz, dz}, {anti_l, anti_r}, {1, 1}};
+    nxin_pad_out_sticks(p, &k, buttons, lx, ly, rx, ry);
+}
+void nxin_pad_out_sticks(nxin_pad *p, const nxin_sticks *k, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     p->lt_on = p->lt_on ? p->lt > 0.4f : p->lt > 0.5f;   // the trigger hysteresis is state
     p->rt_on = p->rt_on ? p->rt > 0.4f : p->rt > 0.5f;
     const nxin_map *m = p->map;   // the analog triggers are BUTTON_L2 / R2 and the hat DPAD_* for the map
@@ -108,7 +120,7 @@ void nxin_pad_out_ex(nxin_pad *p, float dz, float anti_l, float anti_r, uint64_t
     if (p->hat_x < -0.5f) b |= mapped(m, SRC_LEFT, DM_BTN_LEFT); if (p->hat_x > 0.5f) b |= mapped(m, SRC_RIGHT, DM_BTN_RIGHT);
     if (p->hat_y < -0.5f) b |= mapped(m, SRC_UP, DM_BTN_UP); if (p->hat_y > 0.5f) b |= mapped(m, SRC_DOWN, DM_BTN_DOWN);
     *buttons = b;
-    nxin_stick_ex(p->lx, p->ly, dz, anti_l, lx, ly); nxin_stick_ex(p->rx, p->ry, dz, anti_r, rx, ry);
+    nxin_stick_range(p->lx, p->ly, k->dz[0], k->anti[0], k->range[0], lx, ly); nxin_stick_range(p->rx, p->ry, k->dz[1], k->anti[1], k->range[1], rx, ry);
 }
 void nxin_pad_out(nxin_pad *p, float dz, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     nxin_pad_out_ex(p, dz, 0, 0, buttons, lx, ly, rx, ry);

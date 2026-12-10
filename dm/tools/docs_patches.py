@@ -119,6 +119,14 @@ HOST_BINDING = [
      'checked': 'Sword main a3b75bcd3311385a and Shield main a16802625e7826bf (1.3.2): the same offset in both',
      'why': "the game's own table of frame times by present interval (16666667, 33333334, 50000000 ... ns as 64-bit words), which a search for those values could find in any build",
      'blocked': 'one version of each game on hand'}),
+    ('fps_lock', 'VC FrameLock', '', {'what': "Visual Concepts' g_FrameLockStruct channels and resolved frame lock at fixed addresses (NBA 2K26)", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
+     'checked': 'main e7d2cd194bd65809 (1.03), where the rows were found by disassembly of VCScreen_SetFrameLock',
+     'why': "Visual Concepts engine frame-lock globals shared across 2K titles, referenced from VCScreen_SetFrameLock and findable by function fingerprint",
+     'blocked': 'one Visual Concepts title and build on hand'}),
+    ('fps_lock', 'VCScreen', '', {'what': "Visual Concepts' VCScreen present interval behind a fixed global pointer chain (NBA 2K26)", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
+     'checked': 'main e7d2cd194bd65809 (1.03), verified at 30 fps and 60 fps on AYN Odin 2',
+     'why': "Visual Concepts engine display object present-interval field set by VCScreen_SetFrameLock",
+     'blocked': 'one Visual Concepts title and build on hand'}),
     # PEANUTS end
 ]
 # NieR:Automata 1.0.3's frame interval (fps_lock interval rows) and dynamic-resolution floor (drs_floor rows), formerly hle_fpslock.c k_nier_dr: one entry, as before
@@ -154,6 +162,8 @@ SWITCH_BINDING = [
      'why': "on for every game (host default, dm/host/sa_align.h: a memory pool's GPU address is big-page aligned on hardware and is the CPU address here, so large blocks get that alignment; DM_ALLOC_BIG_ALIGN=0 turns it off for one run): the rows repeat the default and go once 8 GB and 12 GB phone runs show no memory cost"}),
     ('avc_low_latency', '', {'what': 'MediaCodec low latency for H.264 movies in decode order', 'now': 'game', 'goal': 'host', 'purpose': 'runtime',   # PEANUTS
      'why': "on for every game (c2.qti.avc.decoder keeps the last pictures of such a stream until end of stream, which Donkey Kong Country Returns HD's player never sends; DM_AVC_LOW_LATENCY=0 turns it off for one run): `off` only for a game whose movies a decoder plays worse in low latency, none known"}),
+    ('audio_clock', 'own', {'what': "the audio follower counts presented frames by real time, as for an elapsed-time step or an Unreal main: the sound keeps real time", 'now': 'game', 'goal': 'host', 'purpose': 'runtime',   # PEANUTS
+     'why': "whether a game steps by frames or by measured time is in its code, not its frames: a host that measured the game's own clock (a timer it reads each update) could follow either kind"}),
     ('ikb_appear_delay', '', {'what': 'delay ticks between InlineKeyboard Appear and Calc text delivery (DM_SWKBD_INLINE_DELAY)', 'now': 'game', 'goal': 'host', 'purpose': 'runtime',   # PEANUTS
      'why': "a host gap, not the game's: the host asks for the text on a fixed Calc tick after Appear, while the applet on hardware answers once its own appear sequence has run, and some games (Monster Hunter Stories 2) miss the callbacks on the first tick; defaults to 0 (1 tick). The key goes once hle_swkbd.c times the text after Appear as the applet does, for every game"}),
     ('ikb_word_guard', 'on', {'what': 'InlineKeyboard UnsetUserWordInfo and empty SetUserWordInfo fire the released callback only when words were set', 'now': 'game', 'goal': 'host', 'purpose': 'runtime',   # PEANUTS
@@ -261,6 +271,9 @@ OPTION_LEDGER = [   # (title ID, row, entry)
      'why': _PSO_ASYNC + ': the colour grading LUT, drawn once at scene load, stayed all zeros and the whole picture black on a cold cache'}),
     ('0100C8E01DD16000', 'pso_async=off', {'class': 'choice', 'what': 'Background pipelines off by default for this game (DM_VK_PSO_ASYNC=0): a pipeline the cache lacks is made on the frame',
      'why': _PSO_ASYNC + ': the whole first level lit green and white; off it stalls up to 3.4 s on the first run instead'}),
+    ('0100CBF022E18000', 'DM_VK_EAGER_TEX', {'class': 'repair', 'what': "a texture pool slot makes and uploads its texture when the slot is written (vka_tex.c write_tex), offered as an option and recommended on every driver",
+     'why': "the arena's one-time light-probe bake samples bindless texture pool slots on their first frame; without the uploads they read empty black and the players and crowd stay unlit",
+     'retire': "replay: an image made and uploaded for a pool slot before the first draw or dispatch that samples it, for every game, so no profile needs every registered texture made"}),
 ]
 _TSB_CHECK = ("a check, not a fix and no repair: the rewriter's Unity 2018 ThreadedStreamBuffer rule makes the load-acquires for every Unity 2018 module (patch_nso.py unity_tsb_sites), "
               "and the profile's `rule unity_tsb <count>` row only makes a rewrite where it changes fewer loads than the cut rows it listed until 2026-12-07 a [RED] line")
@@ -529,9 +542,10 @@ def page():
             for off, gate, word, why in obs.get(bid, []): lines.append(f'  - gate {gate} at `+{off:#x}`: {why}')
             if bid in fs:
                 sites, scale = frame_step_sites(fs[bid]); n_fs += len(sites)
+                kind = 'frame step' if getattr(fs[bid], 'reads_state', True) else 'stub'   # step rows that never read the state page: stubs without a frame clock
                 fold = len(sites) > 12   # a long list (ASTRAL CHAIN's) folds
-                if fold: lines += [f'  <details><summary>{len(sites)} frame-step sites</summary>', '']
-                for off, why in sites: lines.append(f'  - frame step `+{off:#x}`: {why}')
+                if fold: lines += [f'  <details><summary>{len(sites)} {kind.replace(" ", "-")} sites</summary>', '']
+                for off, why in sites: lines.append(f'  - {kind} `+{off:#x}`: {why}')
                 if fold: lines += ['', '  </details>', '']
                 if scale: lines.append('  - render scale stub (the launcher offers DM_RENDER_SCALE)')
             if caps.get(bid): lines.append(f'  - launcher capabilities: {", ".join(caps[bid])}')

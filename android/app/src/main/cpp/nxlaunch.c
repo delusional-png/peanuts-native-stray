@@ -70,6 +70,7 @@ void peanuts_ovl_block(int slot, void *px, int w, int h, int stride);   // PEANU
 #pragma weak nxhost_fps_cap_status
 #pragma weak nxhost_input_device_player
 #pragma weak nxhost_input_device_first
+#pragma weak nxhost_input_device_setup
 #pragma weak nxhost_rumble_callback
 #pragma weak nxhost_rumble_route
 #pragma weak nxhost_fps_limit_set
@@ -448,6 +449,10 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_deviceAdded(JNIEnv *env,
     char *n = name ? jstr(env, name) : NULL; int p = nxhost_input_device_added(device, n, labelled); free(n); return p;
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_deviceRemoved(JNIEnv *env, jclass cls, jint device) { (void)env; (void)cls; if (nxhost_input_device_removed) nxhost_input_device_removed(device); }
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_deviceSetup(JNIEnv *env, jclass cls, jint device, jstring map, jfloat dzl, jfloat dzr, jfloat rl, jfloat rr) {
+    (void)cls; if (!nxhost_input_device_setup) return;
+    char *m = map ? jstr(env, map) : NULL; nxhost_input_device_setup(device, m, dzl, dzr, rl, rr); free(m);
+}
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_key(JNIEnv *env, jclass cls, jint device, jint keycode, jboolean down) {
     (void)env; (void)cls; return nxhost_input_key ? nxhost_input_key(device, keycode, down) : JNI_FALSE;
 }

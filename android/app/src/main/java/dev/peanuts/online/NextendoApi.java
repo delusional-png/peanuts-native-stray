@@ -114,6 +114,34 @@ final class NextendoApi {
         }
     }
 
+    /**
+     * A picture's bytes from Nextendo's own host (the address checked by NextendoImages.address): null for any status but 200, or past max bytes. Sends no
+     * token: pictures are public there
+     */
+    byte[] bytes(String url, int max) throws IOException {
+        if (waiting()) throw new Waiting();
+        if (!url.startsWith(base + "/")) throw new IOException("not Nextendo's own host");
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            h.setConnectTimeout(HTTP_MS);
+            h.setReadTimeout(HTTP_MS);
+            h.setInstanceFollowRedirects(false);
+            h.setUseCaches(false);
+            h.setRequestProperty("X-Nextendo-Client-Id", clientId);
+            int code = h.getResponseCode();
+            if (code == 429) { long s = retryAfter(h.getHeaderField("Retry-After"), now()); wait.until(now() + s * 1000); return null; }
+            if (code != 200 || h.getContentLengthLong() > max) return null;
+            try (InputStream i = h.getInputStream()) {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = i.read(buf)) > 0; ) { if (b.size() + n > max) return null; b.write(buf, 0, n); }
+                return b.toByteArray();
+            }
+        } finally {
+            h.disconnect();
+        }
+    }
+
     /** A Retry-After: seconds, or an HTTP date; one minute when it is missing or does not read, at most an hour, at least a second */
     static long retryAfter(String v, long now) {
         long s = WAIT_DEFAULT_S;

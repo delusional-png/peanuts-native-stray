@@ -32,6 +32,23 @@ static void t_anti_dz(void) {
     nxin_stick_ex(1.0f, 0, 0.02f, 0.30f, &ax, &ay); CHECK(ax == DM_STICK_MAX && ay == 0, "anti-dz full tilt: %d %d", ax, ay);
 }
 // PEANUTS(upstream-candidate) end
+// each stick its own dead zone and range (the Controllers page): a worn stick that stops at 0.9 reaches full tilt with range 0.9
+static void t_sticks(void) {
+    nxin_pad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
+    nxin_pad_axis(&p, AA_X, 0.15f); nxin_pad_axis(&p, AA_Z, 0.15f);
+    nxin_sticks k = {{0.2f, 0.1f}, {0, 0}, {1, 1}};
+    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
+    CHECK(lx == 0 && rx > 0, "left dead zone 0.2 holds 0.15, right 0.1 lets it through: %d %d", lx, rx);
+    nxin_pad_axis(&p, AA_X, 0.9f); nxin_pad_axis(&p, AA_Z, 0.9f);
+    k.range[0] = 0.9f;
+    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
+    CHECK(lx == DM_STICK_MAX && rx < DM_STICK_MAX, "range 0.9 reaches full tilt at 0.9, range 1 does not: %d %d", lx, rx);
+    k.range[1] = 3; nxin_pad_axis(&p, AA_Z, 1);
+    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
+    CHECK(rx < DM_STICK_MAX * 0.7 && rx > DM_STICK_MAX * 0.6, "range is at most 1.5: %d", rx);
+    nxin_stick_range(0.5f, 0, 0, 0, 0, &lx, &ly); nxin_stick_ex(0.5f, 0, 0, 0, &rx, &ry);
+    CHECK(lx == rx, "range 0 (unset) is Android's own: %d %d", lx, rx);
+}
 static void t_pad(void) {
     nxin_pad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
     nxin_pad_key(&p, AK_BUTTON_B, 1, 0); nxin_pad_key(&p, AK_BUTTON_R1, 1, 0);
@@ -161,6 +178,21 @@ static void t_shake(void) {
     CHECK(!nxin_shake_feed(&s, (float[]){0, 0, -1}, t + 200000000), "over 120 ms after the last hit");
     CHECK(!nxin_shake_feed(&s, (float[]){0.8f, 0, -1}, t + 210000000), "0.8 G is no shake");
 }
+// a controller's own map (the Controllers page) over DM_PAD_MAP: its entries win, the rest keep DM_PAD_MAP's, not the default by position
+static void t_map_over(void) {
+    nxin_map base, own, m; char bad[64];
+    nxin_map_parse(&base, "BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y", bad, sizeof bad);
+    nxin_map_parse(&own, "BUTTON_A=B,BUTTON_B=A,BUTTON_L1=ZL", bad, sizeof bad);
+    nxin_map_over(&m, &base, &own);
+    nxin_pad p = {.map = &m};
+    CHECK(nxin_pad_button(&p, AK_BUTTON_A, 0) == DM_BTN_B && nxin_pad_button(&p, AK_BUTTON_B, 0) == DM_BTN_A, "the controller's own A / B");
+    CHECK(nxin_pad_button(&p, AK_BUTTON_X, 0) == DM_BTN_X && nxin_pad_button(&p, AK_BUTTON_Y, 0) == DM_BTN_Y, "X / Y from DM_PAD_MAP, not by position");
+    CHECK(nxin_pad_button(&p, AK_BUTTON_L1, 0) == DM_BTN_ZL && nxin_pad_button(&p, AK_BUTTON_R1, 0) == DM_BTN_R, "its own L1, the default R1");
+    nxin_map_over(&m, NULL, &own);
+    CHECK(nxin_pad_button(&p, AK_BUTTON_A, 0) == DM_BTN_B && nxin_pad_button(&p, AK_BUTTON_X, 0) == DM_BTN_Y, "without DM_PAD_MAP the rest by position");
+    nxin_map_over(&m, &base, NULL);
+    CHECK(m.set == base.set && nxin_pad_button(&p, AK_BUTTON_A, 0) == DM_BTN_A, "no own map: DM_PAD_MAP");
+}
 static void t_map(void) {
     nxin_map m; char bad[64];
     CHECK(nxin_map_parse(&m, "BUTTON_A=A, BUTTON_B=B,BUTTON_L2=NONE,BUTTON_C=ZR,BUTTON_Q=A,DPAD_UP=xx", bad, sizeof bad) == 4, "four entries");
@@ -197,8 +229,8 @@ static void t_fit(void) {
     vka_fit_rect(2400, 1080, 1920, 1080, 0, 0, 5000, 5000, r); CHECK(r[2] == 1920 && r[3] == 1080, "0 (unset) reads as 100");
 }
 int main(void) {
-    t_map(); t_fit();
-    t_keys(); t_pad(); t_anti_dz(); t_touch(); t_layout(); t_motion(); t_shake();   // PEANUTS(upstream-candidate)
+    t_map(); t_map_over(); t_fit();
+    t_keys(); t_pad(); t_anti_dz(); t_sticks(); t_touch(); t_layout(); t_motion(); t_shake();   // PEANUTS(upstream-candidate)
     if (fails) { printf("t_android_input: %d failures\n", fails); return 1; }
     printf("t_android_input: ok\n");
     return 0;

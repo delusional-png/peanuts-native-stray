@@ -181,7 +181,7 @@ public final class SettingsPage {
     private static void toHub() { showHub(true); }
 
     /** A phone's cards say what they are set to again, while the sections show: a scan ended (LibrarySettings.scanned) and the games count is there */
-    static void glancesNow() {
+    public static void glancesNow() {   // also on resume (MainActivity.onResumeViews): a controller paired in Android's settings meanwhile
         if (atHub && !wide && pane != null && pane.isAttachedToWindow()) for (Runnable g : glances) g.run();   // not under Home: the cards are not on screen
     }
 
@@ -376,10 +376,25 @@ public final class SettingsPage {
         };
         g.run();
         glances.add(g);
+        if (s.key.equals("controls")) followControllers(a, t, g);
         t.setClickable(true);
         t.setFocusable(true);
         t.setOnClickListener(v -> open(v, s.key));
         return t;
+    }
+
+    /** The Controls card counts the controllers again when one comes or goes while it shows (registered while the card is on the window, as ControllersActivity.follow does for the row) */
+    private static void followControllers(Activity a, View card, Runnable glance) {
+        android.hardware.input.InputManager im = a.getSystemService(android.hardware.input.InputManager.class);
+        android.hardware.input.InputManager.InputDeviceListener l = new android.hardware.input.InputManager.InputDeviceListener() {
+            @Override public void onInputDeviceAdded(int id) { glance.run(); }
+            @Override public void onInputDeviceRemoved(int id) { glance.run(); }
+            @Override public void onInputDeviceChanged(int id) { }
+        };
+        card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { im.registerInputDeviceListener(l, new android.os.Handler(android.os.Looper.getMainLooper())); glance.run(); }
+            @Override public void onViewDetachedFromWindow(View v) { im.unregisterInputDeviceListener(l); }
+        });
     }
 
     /** A card's picture, 34 dp: the section's icon on a row's tile, or for Users the picture of the user who plays now */
@@ -411,7 +426,8 @@ public final class SettingsPage {
 
     /**
      * What a section's card says it is set to now, a line for each thing: its rows' values (SettingsSections.glance), Library the games Home shows (its All,
-     * as Rescan says) and then the play time or the folders, Console whether the keys and the firmware are in (what is missing in the accent colour), Users
+     * as Rescan says) and then the play time or the folders, Console whether the keys and the firmware are in (what is missing in the accent colour), Controls
+     * how many controllers are connected, Users
      * who plays and how many users there are; the section in a few words when there is nothing to show
      */
     private static CharSequence glance(Activity a, SettingsSections.Section s) {
@@ -430,6 +446,8 @@ public final class SettingsPage {
             dev.peanuts.users.UsersPort.User now = player(a, users);
             if (now != null) facts.add(new String[] {"Playing", now.name});
             if (users.size() > 1) facts.add(new String[] {"Users", String.valueOf(users.size())});
+        } else if (s.key.equals("controls")) {   // the Controllers row names each controller, longer than a card shows: here only how many
+            facts.add(new String[] {"Controllers", dev.peanuts.controllers.ControllersActivity.connectedShort(dev.peanuts.controllers.ControllersActivity.connected(a))});
         } else facts = SettingsSections.glance(s, SettingsPage::valueNow);
         if (facts.isEmpty()) return SettingsSections.brief(s);
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
@@ -522,11 +540,11 @@ public final class SettingsPage {
         return out;
     }
 
-    /** The title of a settings row (Ui.Setting / PUi.Setting: its tile, then a column whose first line is the title), else null */
+    /** The title of a settings row (Ui.Setting / PUi.Setting: its tile, or Controllers' drawing in its place, then a column whose first line is the title), else null */
     static String title(View v) {
         if (!(v instanceof LinearLayout) || ((LinearLayout) v).getOrientation() != LinearLayout.HORIZONTAL) return null;
         LinearLayout r = (LinearLayout) v;
-        if (r.getChildCount() < 2 || !(r.getChildAt(0) instanceof TextView) || !(r.getChildAt(1) instanceof LinearLayout)) return null;
+        if (r.getChildCount() < 2 || !(r.getChildAt(0) instanceof TextView || r.getChildAt(0) instanceof dev.peanuts.controllers.PadView) || !(r.getChildAt(1) instanceof LinearLayout)) return null;
         LinearLayout col = (LinearLayout) r.getChildAt(1);
         if (col.getOrientation() != LinearLayout.VERTICAL || col.getChildCount() == 0 || !(col.getChildAt(0) instanceof TextView)) return null;
         return String.valueOf(((TextView) col.getChildAt(0)).getText()).trim();
@@ -540,6 +558,7 @@ public final class SettingsPage {
         LinearLayout r = (LinearLayout) row;
         android.content.Context c = r.getContext();
         View tile = r.getChildAt(0);
+        if (!(tile instanceof TextView)) return;   // a picture (Controllers' drawing) keeps its size
         ViewGroup.LayoutParams lp = tile.getLayoutParams();
         int tileDp = PUi.dp(c, 36);
         if (lp == null || lp.width <= tileDp) return;

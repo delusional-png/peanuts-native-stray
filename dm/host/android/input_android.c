@@ -47,6 +47,11 @@ static int known_of(int device) { for (int i = 0; i < 32; i++) if (g_known[i].na
 
 static void touch_once(void) { if (!g_touch_init) { nxin_touch_init(&g_touch); g_touch_init = 1; } }
 static const void *owner(int device) { return (const void *)(intptr_t)((int64_t)device + 0x100000000ll); }   // never NULL, even for device 0
+// Each controller's own setup (the launcher's Controllers page, nxhost_input_device_setup): its button map and sticks, by Android device id, set before or after it
+// connects and live while it plays. A controller without one takes DM_PAD_MAP and the dead zone every pad takes. A device that goes forgets it (the launcher sends it again)
+static struct { int device, used, map_on; nxin_map map; nxin_sticks sticks; } g_setup[32];
+static int setup_of(int device) { for (int i = 0; i < 32; i++) if (g_setup[i].used && g_setup[i].device == device) return i; return -1; }
+static int setup_of_owner(const void *o) { return o && o != HANDHELD ? setup_of((int)((intptr_t)o - 0x100000000ll)) : -1; }
 static float deadzone(void) {
     if (g_dz < 0) { const char *e = getenv("DM_PAD_DEADZONE"); g_dz = e ? (float)atof(e) : 0.1f; }
     return g_dz;
@@ -71,7 +76,13 @@ static void anti_deadzone(float *l, float *r) {
 static void publish_pad(int p) {   // under g_mu
     uint64_t b; int32_t lx, ly, rx, ry; float al, ar;
     anti_deadzone(&al, &ar);
-    nxin_pad_out_ex(&g_pad[p], deadzone(), al, ar, &b, &lx, &ly, &rx, &ry);
+    nxin_sticks k = {{deadzone(), deadzone()}, {al, ar}, {1, 1}};
+    int i = setup_of_owner(g_slots.owner[p]);
+    for (int s = 0; i >= 0 && s < 2; s++) {   // the controller's own sticks
+        if (g_setup[i].sticks.dz[s] >= 0) k.dz[s] = g_setup[i].sticks.dz[s];
+        if (g_setup[i].sticks.range[s] > 0) k.range[s] = g_setup[i].sticks.range[s];
+    }
+    nxin_pad_out_sticks(&g_pad[p], &k, &b, &lx, &ly, &rx, &ry);
     dm_pad_set_player(p, b, lx, ly, rx, ry);
 }
 // PEANUTS(upstream-candidate) end
@@ -94,6 +105,10 @@ static const nxin_map *pad_map(void) {   // under g_mu
         if (e && *e && *bad) LOG("[RED] input: DM_PAD_MAP: \"%s\" is not <Android button>=<Switch button> (names in docs/env_switches.tsv): left out", bad);
     }
     return g_map_on ? &g_map : NULL;
+}
+static const nxin_map *map_for(const void *o) {   // under g_mu
+    int i = setup_of_owner(o);
+    return i >= 0 && g_setup[i].map_on ? &g_setup[i].map : pad_map();
 }
 // Controllers on players the game does not read move to free players it reads (pad_slot_fill), with their state, in the order they press a button, as a Switch's controller
 // applet takes them: one moves on its own press (nxhost_input_key), and from hle_hid.c, when the supported npads change or the controller applet opens, the ones that pressed
@@ -149,7 +164,7 @@ static int take(int device, const char *name, int labelled) {   // under g_mu
     if (p < 0) { if (!had) LOG("[RED] input: device %d (%s): every player is taken", device, name ? name : "?"); return -1; }
     if (!had) {
         const char *e = getenv("DM_PAD_LABELLED");
-        g_labelled[p] = e ? atoi(e) : labelled; memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = pad_map();   // 1: all four face buttons by label; 2: A and B by label, X and Y by position
+        g_labelled[p] = e ? atoi(e) : labelled; memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = map_for(owner(device));   // 1: all four face buttons by label; 2: A and B by label, X and Y by position
         g_since[p] = now_ns();
         dm_pad_players(pad_slot_mask(&g_slots));
         LOG("input: device %d (%s) is player %d%s", device, name && *name ? name : "unnamed", p + 1, g_labelled[p] == 1 ? ", face buttons by label" : g_labelled[p] == 2 ? ", A and B by label, X and Y by position" : "");
@@ -177,6 +192,7 @@ void nxhost_input_device_removed(int device) {
     }
     if (g_joining) { pad_join_gone(&g_join, owner(device)); pthread_cond_broadcast(&g_join_cv); }
     int k = known_of(device); if (k >= 0) g_known[k].name[0] = 0;
+    int i = setup_of(device); if (i >= 0) g_setup[i].used = 0;
     pthread_mutex_unlock(&g_mu);
 }
 int nxhost_input_device_first(int device, const char *name) {
@@ -185,7 +201,7 @@ int nxhost_input_device_first(int device, const char *name) {
     if (p > 0) {
         int lab = g_labelled[0]; g_labelled[0] = g_labelled[p]; g_labelled[p] = lab;
         p = pad_slot_first(&g_slots, owner(device), name, &moved);
-        for (int q = 0; q < DM_PLAYERS; q++) if (q == 0 || q == from) { memset(&g_pad[q], 0, sizeof g_pad[q]); g_pad[q].map = pad_map(); publish_pad(q); }
+        for (int q = 0; q < DM_PLAYERS; q++) if (q == 0 || q == from) { memset(&g_pad[q], 0, sizeof g_pad[q]); g_pad[q].map = map_for(g_slots.owner[q]); publish_pad(q); }
         dm_pad_players(pad_slot_mask(&g_slots));
         if (moved > 0) LOG("input: device %d (%s) is player 1; player 1's device moves to player %d", device, name && *name ? name : "unnamed", moved + 1);
         else LOG("input: device %d (%s) is player 1", device, name && *name ? name : "unnamed");
@@ -195,7 +211,7 @@ int nxhost_input_device_first(int device, const char *name) {
 int nxhost_input_device_player(int device) { pthread_mutex_lock(&g_mu); int p = pad_slot_of(&g_slots, owner(device)); pthread_mutex_unlock(&g_mu); return p; }
 bool nxhost_input_key(int device, int keycode, bool down) {
     pthread_mutex_lock(&g_mu);
-    const nxin_map *m = pad_map(); int src = nxin_src_of_key(keycode);
+    const nxin_map *m = map_for(owner(device)); int src = nxin_src_of_key(keycode);
     if (!nxin_key_button(keycode, 0) && !(m && src >= 0 && (m->set & (1u << src)))) { pthread_mutex_unlock(&g_mu); return false; }   // BUTTON_C / Z only when mapped
     if (g_joining) {   // the join screen: L, R, A and B as the game's buttons (Button mapping, labels) go to it, nothing to the game
         int q = pad_slot_of(&g_slots, owner(device)); if (q < 0) q = take(device, NULL, 0);
@@ -232,6 +248,25 @@ bool nxhost_input_axes(int device, const int *axes, const float *values, int n) 
 }
 bool nxhost_input_axis(int device, int axis, float value) { return nxhost_input_axes(device, &axis, &value, 1); }
 void nxhost_input_deadzone(float dz) { pthread_mutex_lock(&g_mu); g_dz = dz < 0 ? 0 : dz > 0.9f ? 0.9f : dz; pthread_mutex_unlock(&g_mu); }
+void nxhost_input_device_setup(int device, const char *map, float dz_left, float dz_right, float range_left, float range_right) {
+    pthread_mutex_lock(&g_mu);
+    int i = setup_of(device);
+    for (int j = 0; i < 0 && j < 32; j++) if (!g_setup[j].used) i = j;
+    if (i < 0) { pthread_mutex_unlock(&g_mu); LOG("[RED] input: device %d: no room for its own setup (32 devices have one)", device); return; }
+    char bad[64] = "";
+    nxin_map own;
+    g_setup[i].used = 1; g_setup[i].device = device;
+    g_setup[i].map_on = map && *map && nxin_map_parse(&own, map, bad, sizeof bad) > 0;
+    if (g_setup[i].map_on) nxin_map_over(&g_setup[i].map, pad_map(), &own);   // over DM_PAD_MAP: a button the controller's map does not name keeps the game's mapping
+    g_setup[i].sticks = (nxin_sticks){{dz_left, dz_right}, {0, 0}, {range_left, range_right}};
+    int p = pad_slot_of(&g_slots, owner(device));
+    if (p >= 0) { g_pad[p].map = map_for(owner(device)); publish_pad(p); }   // at once on its player
+    int map_on = g_setup[i].map_on;   // read under the lock: another call may reuse the slot once it is let go
+    pthread_mutex_unlock(&g_mu);
+    LOG("input: device %d's own setup: %s%s, dead zones %.2f and %.2f, range %.2f and %.2f%s", device, map_on ? "button map " : "the default buttons",
+        map_on ? map : "", dz_left, dz_right, range_left, range_right, p >= 0 ? ", on its player now" : "");
+    if (*bad) LOG("[RED] input: device %d's button map: \"%s\" is not <Android button>=<Switch button>: left out", device, bad);
+}
 
 void nxhost_input_touch(int action, int id, float x, float y) {
     pthread_mutex_lock(&g_mu); touch_once();
@@ -291,7 +326,7 @@ void nxhost_text_input_callback(nxhost_text_input_fn fn, void *ctx) {
 static void input_hold(int on) {
     pthread_mutex_lock(&g_mu);
     g_held = on;
-    for (int p = 0; p < DM_PLAYERS; p++) if (pad_slot_mask(&g_slots) >> p & 1) { memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = pad_map(); publish_pad(p); }
+    for (int p = 0; p < DM_PLAYERS; p++) if (pad_slot_mask(&g_slots) >> p & 1) { memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = map_for(g_slots.owner[p]); publish_pad(p); }
     touch_release_all();
     pthread_mutex_unlock(&g_mu);
 }
@@ -351,7 +386,7 @@ static void join_apply(void) {   // under g_mu
     g_slots = ns;
     for (int p = 0; p < DM_PLAYERS; p++) {
         g_labelled[p] = lab[p]; g_pm_cal[p] = cal[p]; g_pm_log[p] = plog[p]; g_since[p] = since[p];
-        memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = pad_map(); publish_pad(p); dm_motion_clear(p);
+        memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = map_for(g_slots.owner[p]); publish_pad(p); dm_motion_clear(p);
         if (g_join.player[p]) LOG("controller applet: player %d is device %d (%s)", p + 1, device_of(g_join.player[p]), name_of(g_join.player[p]));
     }
     dm_pad_players(pad_slot_mask(&g_slots));
@@ -635,7 +670,7 @@ void nxhost_audio_interrupt(bool on) {
 void nxhost_audio_route_changed(void) { LOG("audio: the output device changed; opening the streams again"); dm_audio_reset(); }
 static void input_release(void) {   // what is held when the app leaves the screen is let go: the game must not see a button stuck down
     pthread_mutex_lock(&g_mu);
-    for (int p = 0; p < DM_PLAYERS; p++) if (g_slots.owner[p]) { memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = pad_map(); dm_pad_set_player(p, 0, 0, 0, 0, 0); }
+    for (int p = 0; p < DM_PLAYERS; p++) if (g_slots.owner[p]) { memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = map_for(g_slots.owner[p]); dm_pad_set_player(p, 0, 0, 0, 0, 0); }
     touch_release_all();
     pthread_mutex_unlock(&g_mu);
 }

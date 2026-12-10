@@ -1,9 +1,11 @@
 package dev.nxnative.android;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -11,6 +13,7 @@ import android.util.TypedValue;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -18,11 +21,19 @@ import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+
+import dev.peanuts.touch.ControlsDoc;
+import dev.peanuts.touch.Defaults;
+import dev.peanuts.touch.EditorModel;
+import dev.peanuts.touch.LegacyLayout;
 
 /**
- * The on-screen controls over the game's SurfaceView: a virtual Pro Controller drawn by the launcher and driven by the host. The view lays the controls out in dp around
- * the letterboxed 16:9 picture, hands the layout to the host (nxhost_touch_controls_set) and passes every touch on (nxhost_input_touch); the host decides what each touch
+ * The on-screen controls over the game's SurfaceView: a virtual Pro Controller drawn by the launcher and driven by the host. The view places each control from the
+ * player's layout (ControlsDoc, pref "layout": one list of controls per screen shape, each with its centre, size and whether it is shown; a shape without one takes the
+ * default, Defaults), hands the layout to the host (nxhost_touch_controls_set) and passes every touch on (nxhost_input_touch); the host decides what each touch
  * drives, a control (its buttons and sticks go to the game as the handheld controller, dm_input_set) or the game's touchscreen, so a touch on a control never reaches the
  * touchscreen. The view reads back what each control holds to draw it and to give a haptic tick on each press.
  * The small button at the top centre (faint, its touch area larger than its drawing) shows or hides the controls; holding it opens the in-game panel. Settings ›
@@ -33,9 +44,8 @@ import java.util.Arrays;
  * too; Off never draws them, and every touch is the game's touchscreen.
  */
 final class TouchControls extends View {
-    // DM_BTN_* (dm/host/dm_input.h, nn::hid::NpadButton order)
-    private static final long A = 1, B = 1 << 1, X = 1 << 2, Y = 1 << 3, LS = 1 << 4, RS = 1 << 5, L = 1 << 6, R = 1 << 7, ZL = 1 << 8, ZR = 1 << 9,
-            PLUS = 1 << 10, MINUS = 1 << 11, LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15;
+    // DM_BTN_* of the D-pad (dm/host/dm_input.h, nn::hid::NpadButton order; ControlsDoc.PRESS has them all)
+    private static final long LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15;
     private static final int BUTTON = 0, STICK = 1, DPAD = 2, MAX = 24;   // input_map.h NXT_*, NXT_MAX
     private static final int SHAPE_ROUND = 0, SHAPE_SHOULDER = 1;
 
@@ -48,22 +58,26 @@ final class TouchControls extends View {
     private float opacity, scale;
     private boolean haptics;
 
-    // The layout in pixels, as the host has it
+    // The layout in pixels, as the host has it (src: each one's index in the screen's list of controls)
     private int n;
-    private final int[] kind = new int[MAX], stick = new int[MAX], shape = new int[MAX];
+    private final int[] kind = new int[MAX], stick = new int[MAX], shape = new int[MAX], src = new int[MAX];
     private final long[] buttons = new long[MAX];
     private final float[] cx = new float[MAX], cy = new float[MAX], r = new float[MAX];
     private final String[] label = new String[MAX];
     private float tx, ty, tr;      // the show / hide button
     private float picX, picY, picW = 1, picH = 1;   // the game's picture in the view, normalized
 
-    // The user's layout, one per screen shape (prof: the view's size in steps of 40 units, so a foldable's two screens keep one each): each group (the left stick with L3,
-    // the D-pad, the face buttons, the right stick with R3, the left and the right shoulders with − / +) moved by (gdx, gdy) units and scaled by gsc around its centre,
-    // and where the picture sits in the free space (placeX, placeY: 0 left / top, 0.5 centred, 1 right / bottom; nxhost_picture_place)
-    private static final int GROUPS = 6;
-    private static final String[] GROUP_NAME = {"left stick", "D-pad", "A B X Y", "right stick", "ZL L −", "ZR R +"};
+    // The player's layout, one per screen shape (prof: the view's size in steps of 40 units, so a foldable's two screens keep one each), and where the picture sits
+    // in the free space (placeX, placeY: 0 left / top, 0.5 centred, 1 right / bottom; nxhost_picture_place, pref picture@<shape>)
     private String prof;
-    private final float[] gdx = new float[GROUPS], gdy = new float[GROUPS], gsc = new float[GROUPS];
+    private ControlsDoc doc = new ControlsDoc();
+    private List<ControlsDoc.Control> list = new ArrayList<>();   // this screen's controls as drawn now
+    private boolean placed;   // placed by the player (or moved over from the groups): kept where they are; the default is pushed apart where it overlaps
+    private String source = "";   // for the log
+    // A screen whose controls were moved in groups before each one was placed on its own (pref group<g>@<shape>, never deleted): drawn as it was, and written into
+    // the layout as placed controls once the picture's place is known (pictureKnown: the game's picture settings came, so the side bars are what the player saw)
+    private float[][] legacy;
+    private boolean detach, pictureKnown;
     private float placeX = 0.5f, placeY = 0.5f;
     private boolean stretch;   // the replay stretches the picture over the whole view (DM_VK_STRETCH)
     private int pictureSize = PictureFit.SIZE_MAX;   // the picture's share of its fitted or stretched size (DM_VK_PICTURE_SIZE), %
@@ -73,17 +87,26 @@ final class TouchControls extends View {
     void setAspect(float a) { if (a > 0 && a != aspect) { aspect = a; layout(getWidth(), getHeight()); invalidate(); } }
     void setPicture(boolean on, int sizePct) {
         int sz = PictureFit.size(sizePct);
-        if (stretch == on && pictureSize == sz) return;
+        boolean known = pictureKnown;
+        pictureKnown = true;
+        if (stretch == on && pictureSize == sz && (known || legacy == null)) return;
         stretch = on; pictureSize = sz;
         layout(getWidth(), getHeight()); invalidate();
     }
-    private final RectF[] gbox = new RectF[GROUPS];
-    // The layout editor (startEditLayout): touches move the groups and the picture instead of going to the host
+    // The layout editor (startEditLayout): touches move, size and hide the controls and move the picture instead of going to the host
     private boolean editing;
-    private int dragG = -1, dragId = -1, pinchId = -1;   // dragG: a group, GROUPS for the picture
-    private float lastX, lastY, pinchD0, pinchS0;
-    private final RectF[] tool = new RectF[5];   // the editor's buttons: Top, Centre, Bottom, Reset, Done
-    private static final String[] TOOL = {"Top", "Centre", "Bottom", "Reset", "Done"};
+    private EditorModel editor;
+    private static final int PICTURE = -2;
+    private int dragI = -1, dragId = -1, pinchId = -1;   // dragI: a control (its index in the editor's list), PICTURE for the picture
+    private boolean moved, sliding;
+    private float downX, downY, startX, startY, lastX, lastY, pinchD0, pinchS0;
+    private final RectF[] tool = new RectF[8];   // the editor's buttons along the top
+    private static final String[] TOOL = {"Undo", "Grid", "Buttons", "Top", "Centre", "Bottom", "Reset", "Done"};
+    private static final int T_UNDO = 0, T_GRID = 1, T_BUTTONS = 2, T_TOP = 3, T_RESET = 6, T_DONE = 7;
+    private final RectF bar = new RectF(), slider = new RectF();   // the control bar of the control tapped (editor.selected)
+    private final RectF[] barBtn = new RectF[6];
+    private static final String[] BAR = {"−", "+", "Hide", "Reset", "Cancel", "OK"};
+    private final DashPathEffect dash = new DashPathEffect(new float[] {6 * getResources().getDisplayMetrics().density, 4 * getResources().getDisplayMetrics().density}, 0);
 
     private final long[] pressed = new long[MAX], prev = new long[MAX];
     private final float[] sticks = new float[4];
@@ -174,7 +197,7 @@ final class TouchControls extends View {
         layout(w, h);
     }
 
-    // ---- Layout: in units of 1/135 inch, scaled by the user's size, anchored to the screen's sides and its bottom, so the controls sit in the letterbox bars as far as they fit ----
+    // ---- Layout: each control where the player's layout (or the default) puts it, its radius in units of 1/135 inch × its size × the overall size ----
     private int add(int k, long b, int s, int sh, float x, float y, float rad, String lb) {
         if (n >= MAX) return -1;
         kind[n] = k; buttons[n] = b; stick[n] = s; shape[n] = sh; cx[n] = x; cy[n] = y; r[n] = rad; label[n] = lb;
@@ -196,53 +219,30 @@ final class TouchControls extends View {
         if (w <= 0 || h <= 0) return;
         float dp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1, getResources().getDisplayMetrics()), u = unit();
         String key = Math.round(w / u / 40) + "x" + Math.round(h / u / 40);
-        if (!key.equals(prof)) { prof = key; load(); }   // a new screen shape (a fold, an unfold): its own layout
+        if (!key.equals(prof)) {   // a new screen shape (a fold, an unfold): its own layout; an open editor keeps what it has for the shape before and closes
+            if (editor != null) {
+                editor.okBar(); saveEdits();
+                editing = false; editor = null; dragI = -1; dragId = -1; pinchId = -1; sliding = false;
+                if (onEditEnd != null) onEditEnd.run();
+            }
+            prof = key; load();
+        }
         float[] p = PictureFit.rect(w, h, placeX, placeY, stretch, pictureSize, aspect);
         picX = p[0]; picY = p[1]; picW = p[2]; picH = p[3];
         if (input) { Native.picturePlace(placeX, placeY); Native.touchLayout(w, h, picX, picY, picW, picH); }
         // On a short screen (under 340 units high) everything shrinks with it
         float fit = Math.min(1f, h / u / 340f), d = u * scale * fit, m = 14 * u;
-        // The controls take a band along the bottom no taller than a phone held in landscape (380 units, 2.8 inches): on a taller screen (a foldable's inner screen,
-        // a tablet) they stay where the thumbs are, in the bottom corners, instead of spreading over its height
-        float y0 = Math.max(0, h - 380 * d), bh = h - y0;
-        float bar = picX * w;   // the width of each letterbox bar
-        float rStick = 60 * d, rRight = 54 * d, rPad = 50 * d, rFace = 25 * d, rSh = 25 * d, rSmall = 17 * d, rClick = 17 * d, off = 1.65f * rFace;
+        list = controls(w, h, u);
+        float[][] at = ControlsDoc.place(list, w, h, d, !placed);
         n = 0;
-        // Shoulders in the band's top corners, ZL / ZR outside, L / R inside, minus / plus next to them
-        float shY = y0 + m + 0.7f * rSh;
-        add(BUTTON, ZL, 0, SHAPE_SHOULDER, m + rSh, shY, rSh, "ZL");
-        add(BUTTON, L, 0, SHAPE_SHOULDER, m + 3 * rSh + 10 * d, shY, rSh, "L");
-        add(BUTTON, ZR, 0, SHAPE_SHOULDER, w - m - rSh, shY, rSh, "ZR");
-        add(BUTTON, R, 0, SHAPE_SHOULDER, w - m - 3 * rSh - 10 * d, shY, rSh, "R");
-        add(BUTTON, MINUS, 0, SHAPE_ROUND, m + 4 * rSh + 22 * d + rSmall, shY, rSmall, "−");
-        add(BUTTON, PLUS, 0, SHAPE_ROUND, w - m - 4 * rSh - 22 * d - rSmall, shY, rSmall, "+");
-        // Left: the stick high, the D-pad low, centred in the bar when it is wide enough
-        float top = shY + rSh + 10 * d;
-        float lx = Math.max(m + rStick, bar / 2), ly = Math.max(y0 + bh * 0.45f, top + rStick);
-        int ls = add(STICK, 0, 0, SHAPE_ROUND, lx, ly, rStick, "");
-        add(DPAD, UP | DOWN | LEFT | RIGHT, 0, SHAPE_ROUND, Math.max(m + rPad, bar / 2), h - m - rPad, rPad, "");
-        float diag = (rStick + rClick + 6 * d) * 0.7071f;
-        add(BUTTON, LS, 0, SHAPE_ROUND, lx + diag, ly + diag, rClick, "L3");
-        // Right: the face buttons high (A right, B bottom, X top, Y left, as on a Switch), the right stick low
-        float fx = Math.min(w - m - rFace - off, w - bar / 2), fy = ly;
-        add(BUTTON, A, 0, SHAPE_ROUND, fx + off, fy, rFace, "A");
-        add(BUTTON, B, 0, SHAPE_ROUND, fx, fy + off, rFace, "B");
-        add(BUTTON, X, 0, SHAPE_ROUND, fx, fy - off, rFace, "X");
-        add(BUTTON, Y, 0, SHAPE_ROUND, fx - off, fy, rFace, "Y");
-        float rx = Math.min(w - m - rRight, w - bar / 2), ry = h - m - rRight;
-        add(STICK, 0, 1, SHAPE_ROUND, rx, ry, rRight, "");
-        float diagR = (rRight + rClick + 6 * d) * 0.7071f;
-        add(BUTTON, RS, 0, SHAPE_ROUND, rx - diagR, ry - diagR, rClick, "R3");
-        // Push apart what still overlaps (a large size on a small screen): the later control moves towards the middle
-        for (int pass = 0; pass < 4; pass++)
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < j; i++) {
-                    float dx = cx[j] - cx[i], dy = cy[j] - cy[i], need = r[i] + r[j] + 2 * d;
-                    if (dx * dx + dy * dy >= need * need) continue;
-                    float move = (float) Math.sqrt(Math.max(0, need * need - dy * dy)) - Math.abs(dx);
-                    cx[j] += cx[j] < w / 2f ? move : -move;
-                }
-        groups(w, h, u);
+        for (int i = 0; i < list.size(); i++) {
+            ControlsDoc.Control c = list.get(i);
+            if (at[2][i] <= 0) continue;   // hidden, or Home / Capture (not drawn yet)
+            int k = ControlsDoc.STICK.equals(c.kind) ? STICK : ControlsDoc.DPAD.equals(c.kind) ? DPAD : BUTTON;
+            int sh = c.id.equals("zl") || c.id.equals("l") || c.id.equals("zr") || c.id.equals("r") ? SHAPE_SHOULDER : SHAPE_ROUND;
+            int j = add(k, c.bits(), c.id.equals("stick_r") ? 1 : 0, sh, at[0][i], at[1][i], at[2][i], label(c.id));
+            if (j >= 0) src[j] = i;
+        }
         tr = 10 * u; tx = w / 2f; ty = m + tr;   // small and faint (onDraw); its touch area is larger (onToggle)
         // The host's units: centres normalized to the view, radii in units of its height; a stick's grab ring is its own (input_map.c)
         float[] f = new float[n * 6];
@@ -254,63 +254,97 @@ final class TouchControls extends View {
         boolean was = available;
         available = kept == n;
         if (!available && was != available) Native.note("on-screen controls: this host takes no layout (" + kept + "): not drawn");
-        if (!editing) Native.note(String.format(java.util.Locale.ROOT, "on-screen controls: %d in a %dx%d view (%.1f dp high, %.2f px a unit, band from y %.0f, screen %s%s), picture x %.3f y %.3f, size %.2f, opacity %.2f, %s",
-                n, w, h, h / dp, u, y0, prof, custom() ? ", the user's layout" : "", picX, picY, scale, opacity, active() ? "shown" : "hidden")
+        if (!editing) Native.note(String.format(java.util.Locale.ROOT, "on-screen controls: %d in a %dx%d view (%.1f dp high, %.2f px a unit, screen %s, %s), picture x %.3f y %.3f, size %.2f, opacity %.2f, %s",
+                n, w, h, h / dp, u, prof, source, picX, picY, scale, opacity, active() ? "shown" : "hidden")
                 + (stretch || pictureSize < PictureFit.SIZE_MAX ? ", picture " + (stretch ? "stretched" : "fitted") + " at " + pictureSize + " %" : ""));
         apply();
     }
 
-    // ---- The user's layout: groups moved and scaled, the picture placed, kept per screen shape ----
-    private int groupOf(int i) {
-        long b = buttons[i];
-        if (kind[i] == STICK) return stick[i] == 0 ? 0 : 3;
-        if (kind[i] == DPAD) return 1;
-        if (b == LS) return 0;
-        if (b == RS) return 3;
-        if ((b & (A | B | X | Y)) != 0) return 2;
-        if ((b & (ZL | L | MINUS)) != 0) return 4;
-        return 5;
-    }
-
-    /** Moves and scales each group as the user left it, around the centre of where the automatic layout put it, kept inside the view; gbox gets each group's bounds */
-    private void groups(int w, int h, float u) {
-        for (int g = 0; g < GROUPS; g++) {
-            float sx = 0, sy = 0; int k = 0;
-            for (int i = 0; i < n; i++) if (groupOf(i) == g) { sx += cx[i]; sy += cy[i]; k++; }
-            if (k == 0) { gbox[g] = null; continue; }
-            float mx = sx / k, my = sy / k, sc = gsc[g];
-            float x0 = Float.MAX_VALUE, y0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
-            for (int i = 0; i < n; i++) {
-                if (groupOf(i) != g) continue;
-                cx[i] = mx + (cx[i] - mx) * sc + gdx[g] * u; cy[i] = my + (cy[i] - my) * sc + gdy[g] * u; r[i] *= sc;
-                x0 = Math.min(x0, cx[i] - r[i]); y0 = Math.min(y0, cy[i] - r[i]); x1 = Math.max(x1, cx[i] + r[i]); y1 = Math.max(y1, cy[i] + r[i]);
-            }
-            float ox = x0 < 0 ? -x0 : x1 > w ? w - x1 : 0, oy = y0 < 0 ? -y0 : y1 > h ? h - y1 : 0;   // off the view: back inside
-            if (ox != 0 || oy != 0) for (int i = 0; i < n; i++) if (groupOf(i) == g) { cx[i] += ox; cy[i] += oy; }
-            gbox[g] = new RectF(x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+    private static String label(String id) {
+        switch (id) {
+            case "minus": return "−";
+            case "plus": return "+";
+            case "stick_l": case "stick_r": case "dpad": return "";
+            default: return id.toUpperCase(java.util.Locale.ROOT);
         }
     }
 
-    private boolean custom() {
-        for (int g = 0; g < GROUPS; g++) if (gdx[g] != 0 || gdy[g] != 0 || gsc[g] != 1) return true;
-        return placeX != 0.5f || placeY != defY();
+    /** A control's name in the editor's lists: its label, the sticks and the D-pad by name */
+    private static String name(String id) {
+        switch (id) {
+            case "stick_l": return "Left stick";
+            case "stick_r": return "Right stick";
+            case "dpad": return "D-pad";
+            default: return label(id);
+        }
+    }
+
+    // ---- The player's layout, kept per screen shape ----
+    /** This screen's controls: the editor's while it is open, the player's, a layout moved in groups before (moved over once the picture is known), or the default */
+    private List<ControlsDoc.Control> controls(int w, int h, float u) {
+        if (editor != null) { placed = true; return editor.controls(); }
+        List<ControlsDoc.Control> cs = doc.screens.get(prof);
+        if (cs != null) { placed = true; source = "placed by the player"; return cs; }
+        if (legacy != null) {
+            placed = true; source = "moved in groups";
+            cs = LegacyLayout.controls(w, h, u, scale, picX, legacy, detach);
+            if (pictureKnown && !unreadable) {   // a layout that cannot be read is never written over by itself
+                saveScreen(cs);
+                legacy = null;
+                source = "moved over from its groups";
+                Native.note("on-screen controls: screen " + prof + "'s layout moved over from its groups, each control kept where it was");
+            }
+            return cs;
+        }
+        placed = false; source = "the default";
+        return Defaults.controls(w >= h, Defaults.band(h, u * scale * Math.min(1f, h / u / 340f)));
+    }
+
+    /** The saved layout could not be read the last time it was read: its text is kept in the pref "layout.bak" and nothing writes over it but the player's own edit */
+    private boolean unreadable;
+
+    private ControlsDoc readDoc() {
+        String s = prefs().getString("layout", null);
+        unreadable = false;
+        if (s == null) return new ControlsDoc();
+        try { return ControlsDoc.read(s); }
+        catch (IllegalArgumentException e) {
+            unreadable = true;
+            String bak = prefs().getString("layout.bak", null);
+            if (!s.equals(bak)) {   // a different unreadable text than the one kept: it is kept too, the one before moves to layout.bak2
+                android.content.SharedPreferences.Editor ed = prefs().edit();
+                if (bak != null) ed.putString("layout.bak2", bak);
+                ed.putString("layout.bak", s).commit();   // the player's choices survive a downgrade or a bad control
+            }
+            Native.note("on-screen controls: the saved layout cannot be read (" + e.getMessage() + "): the default is used, the saved text is kept as layout.bak");
+            return new ControlsDoc();
+        }
+    }
+
+    /** This screen's controls into the layout, read again first so what another process kept for other screens stays */
+    private void saveScreen(List<ControlsDoc.Control> cs) {
+        ControlsDoc d = readDoc();
+        d.screens.put(prof, ControlsDoc.copy(cs));
+        prefs().edit().putString("layout", d.write()).commit();   // commit: the game process may end right after (Stop)
+        doc = d;
     }
 
     private void load() {
         button = toggleButton(getContext());
-        for (int g = 0; g < GROUPS; g++) {
-            String[] v = prefs().getString("group" + g + "@" + prof, "0 0 1").split(" ");
-            try { gdx[g] = Float.parseFloat(v[0]); gdy[g] = Float.parseFloat(v[1]); gsc[g] = Float.parseFloat(v[2]); }
-            catch (RuntimeException e) { gdx[g] = 0; gdy[g] = 0; gsc[g] = 1; }
+        doc = readDoc();
+        legacy = null;
+        if (!doc.screens.containsKey(prof)) {   // the groups of the layout before: only a screen where one was moved or scaled is moved over
+            float[][] g = new float[LegacyLayout.GROUPS][];
+            for (int k = 0; k < LegacyLayout.GROUPS; k++) g[k] = LegacyLayout.group(prefs().getString("group" + k + "@" + prof, null));
+            detach = Boolean.TRUE.equals(prefs().getAll().get("detach"));   // L3 / R3 apart from their sticks, as an earlier proposal kept it
+            if (LegacyLayout.moved(g, detach)) legacy = g;
         }
         String[] v = prefs().getString("picture@" + prof, "0.5 " + defY()).split(" ");
         try { placeX = Float.parseFloat(v[0]); placeY = Float.parseFloat(v[1]); } catch (RuntimeException e) { placeX = 0.5f; placeY = defY(); }
     }
 
-    private void saveLayout() {
-        SharedPreferences.Editor e = prefs().edit();
-        for (int g = 0; g < GROUPS; g++) e.putString("group" + g + "@" + prof, gdx[g] + " " + gdy[g] + " " + gsc[g]);
-        e.putString("picture@" + prof, placeX + " " + placeY).commit();   // commit: the game process may end right after (Stop)
+    private void savePicture() {
+        prefs().edit().putString("picture@" + prof, placeX + " " + placeY).commit();   // commit: the game process may end right after (Stop)
     }
 
     private void relayout() { layout(getWidth(), getHeight()); }
@@ -320,7 +354,7 @@ final class TouchControls extends View {
     void setPicturePosition(float y) {
         if (prof == null) return;   // not laid out yet
         placeY = Math.max(0, Math.min(1, y));
-        relayout(); saveLayout();
+        relayout(); savePicture();
         Native.note(String.format(java.util.Locale.ROOT, "picture placed at y %.2f of the free space on screen %s", placeY, prof));
     }
 
@@ -331,24 +365,50 @@ final class TouchControls extends View {
 
     boolean editing() { return editing; }
 
-    /** The layout editor: drag a group of controls to move it, pinch it to resize it, drag the picture to move it into the black bars; Done keeps it for this screen shape */
+    /**
+     * The layout editor: drag a control to move it (onto the grid when Grid is on), tap it for its bar (Size, Hide, Reset, Cancel, OK), put a second finger down
+     * to resize it, drag the picture to move it into the black bars. Undo goes back step by step, Buttons shows or hides each control, Reset asks first. Each change
+     * is kept for this screen shape at once
+     */
     void startEditLayout() {
         if (editing || prof == null) return;
         if (onEditStart != null) onEditStart.run();
+        // what is drawn now, so nothing jumps: the default's controls where it pushed them apart, every control kept inside the view
+        List<ControlsDoc.Control> start = ControlsDoc.copy(list);
+        int w = getWidth(), h = getHeight();
+        for (int j = 0; j < n; j++) { start.get(src[j]).x = cx[j] / w; start.get(src[j]).y = cy[j] / h; }
+        editor = new EditorModel(start, prefs().getBoolean("grid", true));
+        editor.defaultBand = Defaults.band(getHeight(), unitSize());
         editing = true; shown = true; gamepad = false;
-        Native.note("on-screen controls: the layout editor is open (screen " + prof + ")");
-        apply();
+        Native.note("on-screen controls: the layout editor is open (screen " + prof + ", " + source + ")");
+        relayout();
     }
 
     private void endEditLayout() {
-        editing = false; dragG = -1; dragId = -1; pinchId = -1;
-        saveLayout(); relayout();
+        editor.okBar();
+        saveEdits();
+        Native.note("on-screen controls: layout kept for screen " + prof + (editor.changed() ? "" : " (unchanged)"));
+        editing = false; editor = null; dragI = -1; dragId = -1; pinchId = -1; sliding = false;
+        relayout();
         if (onEditEnd != null) onEditEnd.run();
     }
 
+    /** The editor's controls into the layout, once anything was changed */
+    private void saveEdits() { if (editor != null && editor.changed()) saveScreen(editor.controls()); }
+
+    /** Pixels per layout unit at size 1, as layout() has it */
+    private float unitSize() { float u = unit(); return u * scale * Math.min(1f, getHeight() / u / 340f); }
+
     private void resetLayout() {
-        Arrays.fill(gdx, 0); Arrays.fill(gdy, 0); Arrays.fill(gsc, 1); placeX = 0.5f; placeY = defY();
-        relayout(); saveLayout();
+        int w = getWidth(), h = getHeight();
+        editor.okBar();
+        editor.begin();
+        editor.resetAll(w >= h);
+        float[][] at = ControlsDoc.place(editor.controls(), w, h, unitSize(), true);   // where the default draws them, pushed apart as it is
+        for (int i = 0; i < at[2].length; i++) if (at[2][i] > 0) { editor.get(i).x = at[0][i] / w; editor.get(i).y = at[1][i] / h; }
+        placeX = 0.5f; placeY = defY();
+        relayout(); savePicture(); saveEdits();
+        Native.note("on-screen controls: screen " + prof + " reset to the default");
     }
 
     /** The picture's position on this screen (the in-game panel's Picture rows): Top / Centre / Bottom of the free space */
@@ -374,36 +434,44 @@ final class TouchControls extends View {
     private boolean editTouch(MotionEvent e) {
         int act = e.getActionMasked(), i = e.getActionIndex(), id = e.getPointerId(i);
         float x = e.getX(i), y = e.getY(i);
+        int w = getWidth(), h = getHeight();
         switch (act) {
             case MotionEvent.ACTION_DOWN: {
-                for (int k = 0; k < tool.length; k++) if (tool[k] != null && tool[k].contains(x, y)) { toolTap(k); return true; }
-                dragG = -1;
-                float pad = 10 * unit();
-                for (int g = 0; g < GROUPS; g++)
-                    if (gbox[g] != null && x >= gbox[g].left - pad && x <= gbox[g].right + pad && y >= gbox[g].top - pad && y <= gbox[g].bottom + pad) { dragG = g; break; }
-                if (dragG < 0 && x >= picX * getWidth() && x <= (picX + picW) * getWidth() && y >= picY * getHeight() && y <= (picY + picH) * getHeight()) dragG = GROUPS;
-                dragId = id; lastX = x; lastY = y;
+                dragI = -1; moved = false; sliding = false; dragId = id; downX = lastX = x; downY = lastY = y;
+                if (editor.barOpen() && bar.contains(x, y)) { moved = true; barTouch(x, y); return true; }   // moved: its lift is no tap beside the bar, which would close it
+                if (!editor.barOpen()) for (int k = 0; k < tool.length; k++) if (tool[k] != null && tool[k].contains(x, y)) { toolTap(k); return true; }
+                int j = EditorModel.hit(cx, cy, r, n, x, y, 10 * unit());
+                if (j >= 0) { dragI = src[j]; startX = editor.get(dragI).x; startY = editor.get(dragI).y; }
+                else if (x >= picX * w && x <= (picX + picW) * w && y >= picY * h && y <= (picY + picH) * h) dragI = PICTURE;
                 invalidate();
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (dragG >= 0 && dragG < GROUPS && pinchId < 0) {
+                if (dragI >= 0 && pinchId < 0) {   // a second finger: the control's size
                     int j = e.findPointerIndex(dragId);
                     if (j < 0) return true;
-                    pinchId = id; pinchD0 = (float) Math.hypot(x - e.getX(j), y - e.getY(j)); pinchS0 = gsc[dragG];
+                    pinchId = id; pinchD0 = (float) Math.hypot(x - e.getX(j), y - e.getY(j)); pinchS0 = editor.get(dragI).size;
+                    if (!moved) { moved = true; editor.begin(); }
                 }
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 int j = e.findPointerIndex(dragId);
-                if (dragG < 0 || j < 0) return true;
-                float mx = e.getX(j), my = e.getY(j), u = unit();
+                if (j < 0) return true;
+                float mx = e.getX(j), my = e.getY(j);
+                if (sliding) { slide(mx); return true; }
+                if (dragI == -1) return true;
+                if (!moved) {   // a tap until the finger travels the system's touch slop
+                    if (Math.hypot(mx - downX, my - downY) < ViewConfiguration.get(getContext()).getScaledTouchSlop()) return true;
+                    moved = true;
+                    if (dragI >= 0) editor.begin();
+                }
                 if (pinchId >= 0) {
                     int q = e.findPointerIndex(pinchId);
-                    if (q >= 0 && pinchD0 > 0) gsc[dragG] = Math.max(0.5f, Math.min(2f, pinchS0 * (float) Math.hypot(mx - e.getX(q), my - e.getY(q)) / pinchD0));
-                } else if (dragG < GROUPS) {
-                    gdx[dragG] += (mx - lastX) / u; gdy[dragG] += (my - lastY) / u;
+                    if (q >= 0 && pinchD0 > 0) editor.setSize(dragI, pinchS0 * (float) Math.hypot(mx - e.getX(q), my - e.getY(q)) / pinchD0);
+                } else if (dragI >= 0) {
+                    editor.moveTo(dragI, startX + (mx - downX) / w, startY + (my - downY) / h, w, h, GRID_DP * getResources().getDisplayMetrics().density);
                 } else {
-                    float fx = getWidth() * (1 - picW), fy = getHeight() * (1 - picH);
+                    float fx = w * (1 - picW), fy = h * (1 - picH);
                     if (fx > 1) placeX = snap(placeX + (mx - lastX) / fx);
                     if (fy > 1) placeY = snap(placeY + (my - lastY) / fy);
                 }
@@ -413,17 +481,73 @@ final class TouchControls extends View {
             }
             case MotionEvent.ACTION_POINTER_UP:
                 if (id == pinchId) pinchId = -1;
-                else if (id == dragId) { dragG = -1; dragId = -1; pinchId = -1; }
+                else if (id == dragId) editEnd(false);
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                if (dragG == GROUPS) { placeX = snapEnd(placeX); placeY = snapEnd(placeY); relayout(); }
-                dragG = -1; dragId = -1; pinchId = -1;
-                saveLayout(); invalidate();
+                editEnd(act == MotionEvent.ACTION_UP);
                 return true;
             default:
                 return true;
         }
+    }
+
+    /** The editor's finger is up: a tap on a control opens its bar (a tap beside it closes an open one, keeping it), a drag is kept */
+    private void editEnd(boolean up) {
+        if (sliding) { sliding = false; saveEdits(); }
+        else if (up && !moved && dragI >= 0) { editor.openBar(dragI); if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
+        else if (up && !moved && editor.barOpen()) { editor.okBar(); saveEdits(); }
+        else if (moved && dragI == PICTURE) { placeX = snapEnd(placeX); placeY = snapEnd(placeY); relayout(); savePicture(); }
+        else if (moved && dragI >= 0) saveEdits();
+        dragI = -1; dragId = -1; pinchId = -1; moved = false;
+        invalidate();
+    }
+
+    /** A touch on the control bar: its buttons, or the size slider (dragged until the finger is up) */
+    private void barTouch(float x, float y) {
+        int s = editor.selected();
+        float pad = 8 * unit();
+        if (x >= slider.left - pad && x <= slider.right + pad && y >= slider.top - pad && y <= slider.bottom + pad) { sliding = true; slide(x); return; }
+        int k = -1;
+        for (int b = 0; b < barBtn.length; b++) if (barBtn[b] != null && barBtn[b].contains(x, y)) k = b;
+        if (k < 0) return;
+        if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        switch (k) {
+            case 0: editor.setSize(s, editor.get(s).size - 0.1f); break;
+            case 1: editor.setSize(s, editor.get(s).size + 0.1f); break;
+            case 2: editor.setShown(s, false); editor.okBar(); break;
+            case 3: editor.reset(s, getWidth() >= getHeight()); break;
+            case 4: editor.cancelBar(); break;
+            default: editor.okBar();
+        }
+        relayout(); saveEdits();
+    }
+
+    /** The size slider: 0.5× at its left end, 4.0× at its right */
+    private void slide(float x) {
+        float t = Math.max(0, Math.min(1, (x - slider.left) / Math.max(1, slider.width())));
+        editor.setSize(editor.selected(), ControlsDoc.SIZE_MIN + t * (ControlsDoc.SIZE_MAX - ControlsDoc.SIZE_MIN));
+        relayout();
+    }
+
+    /** The grid's step: a centre dragged with Grid on lands on a multiple of it */
+    private static final float GRID_DP = 16;
+
+    /** Buttons: every control with a switch, and Show all; one Undo step for what changes while it is open */
+    private void buttonsDialog() {
+        if (!(getContext() instanceof Activity)) return;
+        List<Integer> at = new ArrayList<>();
+        for (int i = 0; i < editor.controls().size(); i++) if (editor.get(i).host()) at.add(i);
+        String[] names = new String[at.size()];
+        boolean[] on = new boolean[at.size()];
+        for (int k = 0; k < at.size(); k++) { names[k] = name(editor.get(at.get(k)).id); on[k] = editor.get(at.get(k)).shown; }
+        boolean[] begun = {false};
+        Runnable step = () -> { if (!begun[0]) { begun[0] = true; editor.begin(); } };
+        new dev.peanuts.ui.Sheet(getContext()).setTitle("Buttons")
+                .setMultiChoiceItems(names, on, (d, k, v) -> { step.run(); editor.setShown(at.get(k), v); relayout(); saveEdits(); })
+                .setNeutralButton("Show all", (d, b) -> { step.run(); editor.showAll(); relayout(); saveEdits(); })
+                .setPositiveButton("Done", null)
+                .show();
     }
 
     // The picture's position: free while dragged (clamped), pulled to the top, the centre and the bottom near them
@@ -435,9 +559,14 @@ final class TouchControls extends View {
 
     private void toolTap(int k) {
         if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-        if (k <= 2) { placeY = k * 0.5f; relayout(); saveLayout(); }
-        else if (k == 3) resetLayout();
-        else { endEditLayout(); Native.note("on-screen controls: layout kept for screen " + prof + (custom() ? "" : " (the automatic one)")); }
+        if (k == T_UNDO) { if (editor.undo()) { relayout(); saveEdits(); } }
+        else if (k == T_GRID) { editor.grid = !editor.grid; prefs().edit().putBoolean("grid", editor.grid).commit(); }
+        else if (k == T_BUTTONS) buttonsDialog();
+        else if (k < T_RESET) { placeY = (k - T_TOP) * 0.5f; relayout(); savePicture(); }
+        else if (k == T_RESET) {
+            if (getContext() instanceof Activity)
+                Ui.confirmDanger((Activity) getContext(), "Reset the layout?", "Every control on this screen goes back to its default place and size. The picture goes back to its default place.", "Reset", this::resetLayout);
+        } else endEditLayout();
         invalidate();
     }
 
@@ -554,36 +683,97 @@ final class TouchControls extends View {
     /** The editor: the picture's outline, each group's frame (the one held filled), the buttons along the top and what to do */
     private void drawEditor(Canvas c, float dp) {
         int w = getWidth(), h = getHeight();
-        float u = unit();
+        float u = unit(), sw = line.getStrokeWidth();
         line.setColor(Color.argb(200, 255, 210, 60));
         rect.set(picX * w, picY * h, (picX + picW) * w, (picY + picH) * h);
-        if (dragG == GROUPS) { fill.setColor(Color.argb(50, 255, 210, 60)); c.drawRect(rect, fill); }
+        if (dragI == PICTURE && moved) { fill.setColor(Color.argb(50, 255, 210, 60)); c.drawRect(rect, fill); }
         c.drawRect(rect, line);
-        for (int g = 0; g < GROUPS; g++) {
-            if (gbox[g] == null) continue;
-            line.setColor(g == dragG ? Color.argb(255, 255, 210, 60) : Color.argb(160, 255, 255, 255));
-            rect.set(gbox[g]); rect.inset(-4 * u, -4 * u);
-            if (g == dragG) { fill.setColor(Color.argb(60, 255, 210, 60)); c.drawRoundRect(rect, 8 * u, 8 * u, fill); }
-            c.drawRoundRect(rect, 8 * u, 8 * u, line);
+        if (editor.grid) {   // the lines a dragged centre snaps to
+            float g = GRID_DP * dp;
+            line.setColor(Color.argb(36, 255, 255, 255)); line.setStrokeWidth(1);
+            for (float gx = g; gx < w; gx += g) c.drawLine(gx, 0, gx, h, line);
+            for (float gy = g; gy < h; gy += g) c.drawLine(0, gy, w, gy, line);
+            line.setStrokeWidth(sw);
         }
-        float bw = 74 * u, bh = 34 * u, gap = 8 * u, x = (w - (TOOL.length * bw + (TOOL.length - 1) * gap)) / 2, y = 14 * u;
-        text.setTextSize(15 * u);
-        for (int k = 0; k < TOOL.length; k++, x += bw + gap) {
-            if (tool[k] == null) tool[k] = new RectF();
-            tool[k].set(x, y, x + bw, y + bh);
-            boolean cur = k <= 2 && Math.abs(placeY - k * 0.5f) < 0.01f;
-            fill.setColor(k == 4 ? Color.argb(230, 255, 210, 60) : cur ? Color.argb(230, 255, 255, 255) : Color.argb(200, 40, 40, 40));
-            c.drawRoundRect(tool[k], 8 * u, 8 * u, fill);
-            line.setColor(Color.argb(220, 255, 255, 255));
-            c.drawRoundRect(tool[k], 8 * u, 8 * u, line);
-            text.setColor(k == 4 || cur ? Color.BLACK : Color.WHITE);
-            c.drawText(TOOL[k], tool[k].centerX(), tool[k].centerY() - (text.descent() + text.ascent()) / 2, text);
+        // The control held or tapped: a yellow ring, and dashed the area a touch reaches it in (the host's: a stick 1.4 times its radius, the D-pad 1.3)
+        int s = dragI >= 0 ? dragI : editor.selected();
+        for (int j = 0; j < n; j++) {
+            if (src[j] != s) continue;
+            float grab = kind[j] == STICK ? 1.4f : kind[j] == DPAD ? 1.3f : 1f;
+            line.setColor(Color.rgb(255, 210, 60));
+            line.setStrokeWidth(3 * dp); c.drawCircle(cx[j], cy[j], r[j] + 6 * dp, line);
+            line.setStrokeWidth(1.5f * dp); line.setPathEffect(dash); c.drawCircle(cx[j], cy[j], r[j] * grab, line);
+            line.setPathEffect(null); line.setStrokeWidth(sw);
+        }
+        float hintY;
+        if (editor.barOpen()) hintY = drawBar(c, u);
+        else {
+            float m = 14 * u, gap = 8 * u, bh = 34 * u;
+            int per = TOOL.length;
+            while (per > 1 && per * 64 * u + (per - 1) * gap > w - 2 * m) per = (per + 1) / 2;   // in rows on a narrow screen
+            float bw = Math.min(74 * u, (w - 2 * m - (per - 1) * gap) / per), x0 = (w - (per * bw + (per - 1) * gap)) / 2;
+            for (int k = 0; k < TOOL.length; k++) {
+                if (tool[k] == null) tool[k] = new RectF();
+                float x = x0 + (k % per) * (bw + gap), y = m + (k / per) * (bh + gap);
+                tool[k].set(x, y, x + bw, y + bh);
+                boolean cur = k >= T_TOP && k < T_RESET && Math.abs(placeY - (k - T_TOP) * 0.5f) < 0.01f || k == T_GRID && editor.grid;
+                drawButton(c, tool[k], TOOL[k], k == T_DONE ? 2 : cur ? 1 : k == T_UNDO && !editor.canUndo() ? 3 : 0, u);
+            }
+            hintY = tool[TOOL.length - 1].bottom + 22 * u;
         }
         text.setTextSize(13 * u);
         text.setColor(Color.argb(230, 255, 255, 255));
-        String hint = dragG >= 0 && dragG < GROUPS ? GROUP_NAME[dragG] + ": drag to move, a second finger to resize (" + Math.round(gsc[dragG] * 100) + " %)"
-                : dragG == GROUPS ? "picture: drag into the black bars" : "Drag a control or the picture; pinch a control to resize it";
-        c.drawText(hint, w / 2f, y + bh + 22 * u, text);
+        String hint = dragI >= 0 ? name(editor.get(dragI).id) + String.format(java.util.Locale.ROOT, ": %.1f×", editor.get(dragI).size)
+                : dragI == PICTURE ? "Picture: drag it into the black bars" : editor.barOpen() ? "" : "Drag a control to move it. Tap it for its size. Two fingers resize it.";
+        if (!hint.isEmpty() && hintY < h) c.drawText(hint, w / 2f, hintY, text);
+    }
+
+    /** A button of the editor: 0 dark, 1 on (white), 2 the main one (yellow), 3 not usable now */
+    private void drawButton(Canvas c, RectF b, String t, int style, float u) {
+        fill.setColor(style == 2 ? Color.argb(230, 255, 210, 60) : style == 1 ? Color.argb(230, 255, 255, 255) : Color.argb(200, 40, 40, 40));
+        c.drawRoundRect(b, 8 * u, 8 * u, fill);
+        line.setColor(Color.argb(style == 3 ? 90 : 220, 255, 255, 255));
+        c.drawRoundRect(b, 8 * u, 8 * u, line);
+        text.setTextSize(Math.min(15 * u, b.width() * 0.21f));
+        text.setColor(style == 1 || style == 2 ? Color.BLACK : Color.argb(style == 3 ? 110 : 255, 255, 255, 255));
+        c.drawText(t, b.centerX(), b.centerY() - (text.descent() + text.ascent()) / 2, text);
+    }
+
+    /**
+     * The control bar of the control tapped: its name, Size (−, the slider from 0.5× to 4.0×, +), then Hide, Reset, Cancel and OK. At the top of the view, or at its
+     * bottom when the control sits in the top half. Returns where the hint line goes
+     */
+    private float drawBar(Canvas c, float u) {
+        int w = getWidth(), h = getHeight();
+        ControlsDoc.Control ctl = editor.get(editor.selected());
+        float m = 14 * u, pad = 8 * u, rowH = 34 * u, gap = 8 * u;
+        float bw = Math.min(w - 2 * m, 460 * u), bh = 3 * pad + 2 * rowH, left = (w - bw) / 2, top = ctl.y * h > h / 2f ? m : h - m - bh;
+        bar.set(left, top, left + bw, top + bh);
+        fill.setColor(Color.argb(225, 30, 30, 30));
+        c.drawRoundRect(bar, 10 * u, 10 * u, fill);
+        float y1 = top + pad, nameW = 72 * u, valW = 52 * u, btnW = rowH;
+        text.setTextSize(15 * u); text.setColor(Color.WHITE);
+        text.setTextAlign(Paint.Align.LEFT);
+        c.drawText(name(ctl.id), left + pad, y1 + rowH / 2 - (text.descent() + text.ascent()) / 2, text);
+        c.drawText(String.format(java.util.Locale.ROOT, "%.1f×", ctl.size), bar.right - pad - valW + 6 * u, y1 + rowH / 2 - (text.descent() + text.ascent()) / 2, text);
+        text.setTextAlign(Paint.Align.CENTER);
+        for (int b = 0; b < barBtn.length; b++) if (barBtn[b] == null) barBtn[b] = new RectF();
+        barBtn[0].set(left + pad + nameW, y1, left + pad + nameW + btnW, y1 + rowH);
+        barBtn[1].set(bar.right - pad - valW - btnW, y1, bar.right - pad - valW, y1 + rowH);
+        drawButton(c, barBtn[0], BAR[0], 0, u);
+        drawButton(c, barBtn[1], BAR[1], 0, u);
+        slider.set(barBtn[0].right + 14 * u, y1 + rowH / 2 - 3 * u, barBtn[1].left - 14 * u, y1 + rowH / 2 + 3 * u);
+        float t = (ctl.size - ControlsDoc.SIZE_MIN) / (ControlsDoc.SIZE_MAX - ControlsDoc.SIZE_MIN), tx0 = slider.left + t * slider.width();
+        fill.setColor(Color.argb(120, 255, 255, 255)); c.drawRoundRect(slider, 3 * u, 3 * u, fill);
+        fill.setColor(Color.rgb(255, 210, 60)); rect.set(slider.left, slider.top, tx0, slider.bottom); c.drawRoundRect(rect, 3 * u, 3 * u, fill);
+        c.drawCircle(tx0, slider.centerY(), 10 * u, fill);
+        float y2 = y1 + rowH + pad, bw4 = (bw - 2 * pad - 3 * gap) / 4;
+        for (int b = 2; b < barBtn.length; b++) {
+            float x = left + pad + (b - 2) * (bw4 + gap);
+            barBtn[b].set(x, y2, x + bw4, y2 + rowH);
+            drawButton(c, barBtn[b], BAR[b], b == barBtn.length - 1 ? 2 : 0, u);
+        }
+        return top > m ? m + 22 * u : bar.bottom + 22 * u;
     }
 
     private void drawStick(Canvas c, int i) {

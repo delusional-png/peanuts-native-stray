@@ -345,6 +345,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Super Mario Odyssey](../../dm/games/0100000000010000/README.md); [Hollow Knight: Silksong](../../dm/games/010013C00E930000/README.md).
 - **Note:** Odyssey's six-axis history is read the same way ([Six-axis sensors](#six-axis-sensors)).
 
+### Scripted input frames counted twice on Android
+
+- **Symptom:** (Android) `DM_KEYS` `f<frame>` steps and `DM_REC` recordings ran at 2.00 times the log's `[nvn] frame <n>` count, so a smoke route's `keys` and its `reach` row counted different frames, and a route written on a phone pressed at other moments on the Mac.
+- **Cause:** an NVN game's present ticks the presented-frame count (`dm_guest_frame_tick`) in `hle_nvn.c` `dump_frame`, beside the `[nvn] frame` count. On Android the same frame then reached the Vulkan replay's present thread (`vka_present.c`), which ticked it again for every shown frame. `DM_DETCLOCK`, which steps on the same tick, advanced twice a frame there too.
+- **Fix:** only the game's present ticks; the present thread still runs the companion's per-frame tick. The count equals the `[nvn] frame` count on the Mac and on a phone, and a guest Vulkan game (`vka_guest.c`) counts its own presents as before. `dm/tools/tests/test_guest_frame_count.py` checks that each present path ticks once. `DM_DETCLOCK` now advances once per game present on a phone too, so a step shorter than the game's own frame period (for example 16666667 on a 30 fps game) can stop the game at its first frames, as on the Mac (the note in `dm/games/0100F2C0115B6000/README.md`): the step must be at least the game's frame period.
+- **Found on:** [Horizon Chase 2](https://github.com/igawa6/peanuts-native/pull/1567) while writing its smoke route (Retroid Pocket Nova, Turnip 27.0.0-R2: 1.999 to 2.000 at 60 and 120 Hz); [issue #2462](https://github.com/igawa6/peanuts-native/issues/2462).
+
 ### Npad style set update event
 
 - **Symptom:** the game never reads the controller (the title's "Press L+R" never sees a press; no `GetNpadState` call at all).
@@ -452,6 +459,24 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** the mode change moves player 1's controller between the No1 and the Handheld npad (`dm_hid_opmode_changed`), the game sees its controller go and calls `nn::hid::ShowControllerSupport` for one player. Since [The controller applet as a join screen](#the-controller-applet-as-a-join-screen) every call opens the screen, also when one player is wanted and one controller is there.
 - **Fix:** `hle_hid.c` `ctrl_support` answers at once, without the front end, in two cases: one player wanted and no device besides player 1's holds a player (the answer is player 1); and the first applet within 5 s of an operation mode change when the connected players are at least the minimum (the players as they are, capped at the maximum). A second connected controller outside that window, or a game that asks for more players than are connected, opens the join screen as before. `t_peanuts_padgate` covers both.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) on an AYN Thor.
+<!-- PEANUTS end -->
+
+<!-- PEANUTS begin: a controller AYN's mapping service sends on -->
+### A controller sent on by AYN's mapping service had two set-ups
+
+- **Symptom:** (Android) on the AYN Thor a Switch Pro Controller set up on the Controllers page (Settings › Controls › Controllers) while it was the first controller connected was not set up when it came as the second, and the other way round. Connected first, before any set-up, its A lit the drawing's bottom button and B the right one.
+- **Cause:** AYN's key mapping service (com.odin.mapping) takes the first external controller that connects, hides it and sends its input on through a device of its own with AYN's vendor and product ID (2020:0111, USB) and the controller's name; a controller connected after it comes as it is. A set-up was kept per vendor, product and name, so one controller had two. The service sends by letter (a Pro's A as `BTN_SOUTH`, which `Vendor_2020_Product_0111.kl` makes `BUTTON_A`), as the Pro's own key layout does (`BTN_EAST`, `Vendor_057e_Product_2009.kl`, also `BUTTON_A`), but the drawing took Android's names as positions (`BUTTON_A` the bottom button) for a controller under AYN's IDs.
+- **Fix:** A set-up is kept per vendor, product and name (`PadSetup.key`, so a genuine Pro and a clone of the same name do not share one); under AYN's IDs it is kept by the name alone (`PadSetup.sentKey`), and `PadPrefs` keeps a copy there of the set-up the controller has when it comes directly and takes the re-sent copy's when that one changed last, so both ways in find the same set-up. `PadSetup.defaultParts` starts a Nintendo-style drawing (Pro, Joy-Con) under AYN's IDs with its letters in place, as for a Pro that comes directly. Tests: `ControllerPageJvmTest`.
+- **Found on:** an AYN Thor (Android 13), a Switch Pro Controller registered through Android's uinput with its real name and IDs (`getevent`: A, B, X, Y arrive as `BTN_SOUTH`, `BTN_EAST`, `BTN_NORTH`, `BTN_WEST` connected first, as `BTN_EAST`, `BTN_SOUTH`, `BTN_NORTH`, `BTN_WEST` connected second). With a real Bluetooth controller: an Xbox Wireless Controller (045e:0b22, Bluetooth) comes as "Xbox Wireless Controller" under 2020:0111 (`dumpsys input`); only its keyboard and consumer-control devices keep 045e:0b22.
+<!-- PEANUTS end -->
+
+<!-- PEANUTS begin: a controller AYN's mapping service sends on has no rumble -->
+### A controller sent on by AYN's mapping service did not rumble
+
+- **Symptom:** (Android) on the AYN Thor the first external controller connected (an Xbox Wireless Controller over Bluetooth) never rumbles, in games and on the Controllers page (Settings › Controls › Controllers): Rumble to find did nothing, and Rumble said "Not on this controller" for a controller that rumbles on other devices.
+- **Cause:** AYN's key mapping service (com.odin.mapping) hides the first external controller and sends its input on through a device of its own (2020:0111, the controller's name; see the entry above). That device has no force feedback (`getevent -p`: no `FF` on it; on the Thor only `qcom-hv-haptics` has one), so Android gives it no vibrator and nothing reaches the controller's motors. A controller connected after it comes directly, with its own force feedback.
+- **Fix:** none in Peanuts: the controller's own device is hidden by the service. The Controllers page says why: Rumble reads "Not while the AYN Thor's mapping service passes it on" and Rumble to find answers "No rumble: the AYN Thor's mapping service passes this controller on without it." (`ControllersActivity.sentOnByAyn`). Test: `peanuts/tests/test_controllers_page.py`.
+- **Found on:** an AYN Thor (Android 13) with an Xbox Wireless Controller (045e:0b22) over Bluetooth, the only external controller (`dumpsys input`, `getevent -p`).
 <!-- PEANUTS end -->
 
 ### The phone's motion in the picture's frame
@@ -1276,6 +1301,15 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** `PlayReport::Send` returns a nontrivial `AsyncContext` in the caller's x8 storage that expects an initialized state and connects to `prepo:u` if unhandled.
 - **Fix:** in `dm/host/hle_offline.c`, `h_prepo_SendU` invokes the guest's `nn::prepo::AsyncContext::AsyncContext(Result)` constructor with `RES_OK` via x8, completing the asynchronous telemetry report offline without requiring a service session.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md).
+
+<!-- PEANUTS begin -->
+### SDK 19 runtime symbol lookup, svcGetInfo invalid InfoType >= 64, and Oodle LZNA fuzzSafe
+
+- **Symptom:** abort during early boot on SDK 19 titles that call `nn::ro::InitializeForRuntime` / `nn::ro::LookupNextSymbol` or probe invalid `svcGetInfo` info types (`>= 64`, checking that `x1` is preserved), and aborts inside `OodleLZ_Decompress` when decoding LZNA streams during shader split or runtime streaming.
+- **Cause:** `hle_ro.c` lacked `nn::ro::InitializeForRuntime` and `nn::ro::LookupNextSymbol` (`RTLD_NEXT`); `hle_svc.c` returned `0` and overwrote `x1` with `0` for unknown `svcGetInfo` IDs instead of returning Horizon's `ResultInvalidEnumValue` (`0xf001`) while preserving `x1`; and `hle_oodle.c` unconditionally passed `fuzzSafe=1`, which Oodle LZNA (header decoder 5) rejects.
+- **Fix:** add `guest_sym_next` (`dm/host/loader.c`) and `h_ro_InitializeForRuntime` / `h_ro_LookupNextSymbol` (`dm/host/hle_ro.c`), return `0xf001` without clobbering `x1` for `id >= 64` in `dm/host/hle_svc.c` (except ThreadTickCount's older ID `0xF0000002`, which Horizon still answers and which is answered as ThreadTickCount), and pass `fuzzSafe=1` only for the Oodle decoders that support it, Kraken (6), Mermaid/Selkie (10) and Leviathan (12), not LZNA (5) or Bitknit (11) (`dm/host/hle_oodle.c`).
+- **Found on:** NBA 2K26 (`0100CBF022E18000`, update 1.03, Nintendo SDK 19.3.11).
+<!-- PEANUTS end -->
 
 <!-- PEANUTS(upstream-candidate) begin -->
 ### Older SDK ControllerSupportArg reads past buffer end in ctrl_arg_parse

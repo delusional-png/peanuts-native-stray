@@ -288,6 +288,12 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Reader:** `mshd_shaders`.
 - **Found on:** [Metroid Dread](../../dm/games/010093801237C000/README.md) (MercurySteam's engine): 478 files, 1,342 stages, 1,010 unique keys (359 vertex, 651 pixel), 659 pairs.
 
+### NMPL_NVN shader records in the Nmpl engine
+
+- **How it is stored:** each record holds one stage: `NMPL_NVN`, two bytes, `SHADER`, then u32 offsets (from the record's start) of the control section at +0x14 and the code area at +0x18, and their lengths at +0x20 and +0x24. The records sit uncompressed in the `.fxdat` files of the engine's `FAFULLFS` archives, and are built into its renderer NRO. A record names no partner stage, so every one is a single-stage program.
+- **Reader:** `ssr_nmpl.py` (`#NMPL@`, a single-stage tag). It takes `FAFULLFS` archives by their magic and `.nro` files by name (an NRO's magic lies past the 16 bytes the readers see); a file without a record goes on to the whole-file scan. `test_split_nmpl.py` covers it.
+- **Found on:** Village in the Shade (`0100254027E50000`): 140 records in `data/shader_1_00.dat`, 54 in `data/fairy_1_00.dat` and 1,149 in `NmplDLL.nro`, 1,112 unique keys. Without the reader, the split found nothing in the archives, and Big Ant's reader paired 18 of the NRO's control sections wrongly.
+
 ### SDF definitions in RE Engine PAKs
 
 - **How it is stored:** shader definitions (`SDF\0`, 2,685 files in the PAK view, [01](../agents/01-extract.md)): u16 version 1, u16 entry count, u64, then 0x108-byte entries from +0x10. Entry +0x10 holds six u64 offsets (vertex, hull, domain, geometry, pixel, compute; 0 = none), each to `{u32 control length, u32 code length}` followed by the control section (0x880 bytes) and the code area; compute code has no header. An entry's stages are one program, so its vertex / pixel stages are a pair. Empty definitions are 16 bytes of version 0.
@@ -405,7 +411,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 
 - **How it is stored:** `main`'s data holds ZIP archives (each found by its end record, `PK 05 06`, with the central directory right before it) whose `*.shader` members are one stage each: u32 magic `c69e1ce8`, u32, u32 control length, u32 code length, then from +0x18 the control section and the code area. Members are deflated (method 8); stored (0) and Oodle (27, 32) are read too.
 - **Reader:** `dm/gfx/tools/ssr_vc2k_main.py` (`scan_main`, `record`), a main reader of `shader_readers.py` (`MAIN`), labels `main#VC2K@<data offset>+<stored size>+<raw size>+<method>`, single-stage programs (`SINGLE_STAGE`). A `main` with no `.shader` bytes is not scanned; a `.shader` member that does not decode to the magic is left. `dm/tools/tests/test_split_vc2k_main.py` covers it.
-- **Found on:** NBA 2K26 1.03 (`0100CBF022E18000`, no profile on `dev` yet): 181 ZIPs in `main`, 488 `.shader` members (209 vertex, 257 pixel, 18 compute, 4 geometry), 344 distinct keys: the UI, post-process and blit shaders. Of the other `main`s on hand none holds such a member (the pull request that added the reader lists them).
+- **Found on:** NBA 2K26 1.03 ([`0100CBF022E18000`](../../dm/games/0100CBF022E18000/README.md)): 181 ZIPs in `main`, 488 `.shader` members (209 vertex, 257 pixel, 18 compute, 4 geometry), 344 distinct keys: the UI, post-process and blit shaders. Of the other `main`s on hand none holds such a member (the pull request that added the reader lists them).
+
+### Visual Concepts 2K archives (0A index)
+
+- **How it is stored:** the RomFS root holds `0A` and the archives it indexes, `0C` to `3P`: `0A` starts with magic `bf b3 00 aa 00 00 00 00`, version 4, the archive count and the entry count, then one 48-byte row per archive (size / 4, name) and one 16-byte entry per member (a hash, then offset / 4 << 29 | size over the archives laid end to end). The `.iff` members are whole ZIPs whose `*.shader` members are the records of [the main's ZIPs](#visual-concepts-2k-zip-archives-in-main) (Oodle LZNA in the game's files); `2Y` and `3I` are multi-GB audio and video streams.
+- **Reader:** `dm/gfx/tools/ssr_vc2k.py`: `jobs` (called from `shader_split.py` `scan_jobs`) claims every archive `0A` names, so no other reader opens the streams, and splits a full run into slices of 2,000 entries whose ZIP directories it reads; a targeted run reads the `#VC2K@<data offset>+<stored size>+<raw size>+<method>` records `shader_map.tsv` holds, in slices of 512, without the directories. `scan` decodes each record through `ssr_vc2k_main.record`.
+- **Found on:** [NBA 2K26](../../dm/games/0100CBF022E18000/README.md) 1.03: 59,662 of its 59,667 unique NVN shaders.
+- **Check:** `dm/tools/tests/test_split_vc2k.py` (a synthetic `0A` and `0C`: the jobs and the paths they claim, a full scan, and a targeted read of the same record from its label).
 
 ### Loose control sections and code areas in main (Bink 2)
 
@@ -2197,6 +2210,15 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Check:** `DM_VK_RT_LOG=<w>x<h>` lists a draw's texture bindings: before, the cube maps and the copy pass's depth texture were missing; after, they are present. `DM_VK_UB_PEEK=<key>,words=<word>` shows the two words (low 20 bits of one, high bits of the other). On a replay of the capture the picture went from dark to lit and the three missing health bars appeared. The Metal host (`nvn_mtl.m`) has the same pattern; not checked.
 - **Found on:** [FINAL FANTASY XII THE ZODIAC AGE](../../dm/games/0100EB100AB42000/README.md) (0100EB100AB42000): the shaders `a4937ef7594b21e3` (cube maps of the lit materials) and `1f225c10a8c8c313` (the copy pass's depth texture; [GitHub issue #920](https://github.com/igawa6/peanuts-native/issues/920)).
 
+<!-- PEANUTS begin -->
+### Compute NOSLOT 32-element storage image arrays indexed through UBO_PTR handles (Android)
+
+- **Symptom:** (Android) Visual Concepts compute passes (such as static arena light-probe baking and post-processing) fail to bind storage images and leave outputs zeroed or black because the translator emitted a 32-element `DMSH_VK_BF_NOSLOT` storage image array (`cp_i*_cb0_40000000_`) whose index loads a handle from a constant byte offset of a `UBO_PTR` constant buffer.
+- **Cause:** `vka_shader.c` leaves `DMSH_VK_BF_NOSLOT` 32-element compute storage image arrays unbound as built because no fixed slot maps the array directly to a descriptor binding.
+- **Fix:** `vka_spv_cs_img_ubo` (`dm/gfx/vk_android/vka_spvpatch.c`) and `csimg_of` (`dm/gfx/vk_android/vka_shader.c`), controlled by `DM_VK_CS_IMG_UBO` (default `1`; `0` disables at restart, registered in `vka_ctl.c` and `docs/env_switches.tsv`), rewrite each resolved access chain into a scalar storage image variable bound via `DMSH_VK_KIND_IMG_UBO(reg, off)` with `DMSH_VK_BF_RW` set when passed to `OpImageWrite` or `OpImageTexelPointer`. Covered by unit tests in `dm/host/tests/t_android_spvpatch.c`.
+- **Found on:** NBA 2K26 (`0100CBF022E18000`, update 1.03, Visual Concepts engine).
+<!-- PEANUTS end -->
+
 ### The models a files mod brings draw incompletely (Android)
 
 - **Symptom:** with a files mod on (a mod of RomFS files, laid over the game's), parts of its own models are missing while the game's own draw; `[RED] vk: shader … (program stage N) is not in the shader library` for keys none of which are in the profile's `shader_map.tsv`, the same keys every run of the same place.
@@ -2230,6 +2252,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Check:** `peanuts/tests/test_shader_update_off_main.py` (no file read left in the card's main-thread part; rebuilt only on a changed answer, for the game still shown). Not run on a device.
 - **Found on:** [Hades](../../dm/games/0100535012974000/README.md) on 0.1.10 (a Discord build log, Xiaomi M2102J20SG, Android 13, the game on an SD card); a launcher mechanism, for every game with an older shader library.
 
+### Launch-1 shader parts prepared for near = 0 discarded by `depth_mode gl` games (Android)
+
+- **Symptom:** on the first launch of an unseeded game that uses NVN depth mode `near = -w` (GL), the pre-launch shader parts pass compiles thousands of programs (`preparing shaders: ...`), and then the first frame discards the entire cache when NVN switches to `near = -w`, forcing runtime shader compilation during play.
+- **Cause:** `pcl_open()` in `dm/gfx/vk_android/vka_pso.c` defaulted to `near = 0` (`DM_VK_PSO_PREP_DEPTH0=1`) whenever no prewarm list or seed existed, without consulting the profile's `depth_mode` key.
+- **Fix:** `dm/games/game.py` distinguishes an explicit `depth_mode` (`gl` = 1, `zero` = 2) from unset (0) as `DM_GAME_DEPTH_MODE` in the runtime profile (`profile_rt.h`, `gen_runtime_profile.py`), and `pcl_open()` uses `DM_GAME_DEPTH_MODE` when neither `DM_VK_PSO_PREP_DEPTH0`, a prewarm list, nor a seed overrides it.
+- **Found on:** [Xenoblade Chronicles 2](../../dm/games/0100E95004038000/README.md) (12,028/12,028 built in 26.9 s, 0 discarded), [Xenoblade Chronicles: Definitive Edition](../../dm/games/0100FF500E34A000/README.md) (10,681/10,681 in 29.7 s, 0 discarded), and [Xenoblade Chronicles 3](../../dm/games/010074F013262000/README.md) (17,648/17,648 in 154.3 s, 0 discarded) on AYN Thor and Odin 2 (Turnip 27.0.0-R2).
+- **Check:** `python dm/peanuts/profile/gen_runtime_profile.py check-all` and `c-regions --check` (the field, its define and the dumps generated from `SCALAR`/`LAYOUT`). A profile without the row keeps the old guess (`near = 0`), so a `depth_mode gl` game needs the row stated.
+
 <!-- PEANUTS begin -->
 ### Scrambled ZIP shader archive (Data/Shaders/Shader.dat)
 
@@ -2239,4 +2269,15 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Fix:** `dm/gfx/tools/ssr_bl.py` (registered in `dm/gfx/tools/shader_readers.py`) plans `Data/Shaders/Shader.dat` jobs paired with `main`, undoes the 3-bit circular shift, locates the 32-word mask table in `main` from the ZIP local header magic (word 8 of the first table), unscrambles the archive, verifies the ZIP header, single member, CRC, and `ARC\0\0\1` prefix, and passes the inflated payload to `glslc_shaders()`. Non-BL files return `None` so later readers still see them.
 - **Check:** `python3 -m unittest -v dm/gfx/tests/test_bl_shader_archive.py` and `python3 -m unittest -v peanuts/tests/test_shader_readers.py`.
 - **Found on:** Tactics Ogre: Reborn (`0100E12013C1A000`, 1.0.7 `v458752`), where 44 shaders come from `/Data/Shaders/Shader.dat#sh_tacos.pac` alongside 496 in `main`.
+<!-- PEANUTS end -->
+
+<!-- PEANUTS begin -->
+### Build-time OOM during shader_split.py on large titles (Android)
+
+<!-- PEANUTS: an entry of this fork. -->
+- **Symptom:** Android's low-memory killer terminates the `:pack` process during `shader_split.py` on 8 GB devices when splitting large titles, both on fresh runs and when resuming from `DM_SPLIT_RESUME`.
+- **Cause:** `ScanCache._open()` and `ScanCache.flush()` retained every flushed `.pkl` payload in `ScanCache.have` in memory, `pooled()` submitted all batches at once and buffered every completed batch in `kept`/`out`, and `split_tables()` accumulated every raw job result in `results` before deduplicating into `keys`.
+- **Fix:** `ScanCache` (`dm/gfx/tools/shader_split.py`) keeps only `{job_idx: None}` in `have` and `{job_idx: pkl_path}` in `on_disk`, loading `.pkl` files on demand (and at most once per `.pkl` file via `cached_all()` when resuming on the buffered `pn` path). `pooled()` accepts a `sink` callback for non-`pn` stages (`big` archives, `main`, Unity `defer`, `dumps`, and `PN_REUSE=0` / `Stale` fallback), bounding `len(futures) + len(ready)` and draining in job order straight into `split_tables()`'s incremental `consume()` deduplicator.
+- **Check:** `python3 -m unittest dm/tools/tests/test_split_resume.py peanuts/tests/test_split_reuse.py dm/tools/tests/test_split_spill.py dm/gfx/tests/test_shader_split_progress.py`.
+- **Found on:** large archive and plain-RomFS titles reported in #1439 (synthetic 150 × 8 MiB archive split: main-process peak 1,223 MiB → 174 MiB; Pokémon Sword `PN_REUSE=0` fresh split: 1,887 MiB → 878 MiB, outputs byte-identical).
 <!-- PEANUTS end -->
