@@ -338,6 +338,16 @@ final class GameSettings {
         int envLines = env.isEmpty() ? 0 : env.split("\n").length;
         advanced.add(new Ui.Setting(a, "📝", "Extra environment", v -> env(a, g, again))
                 .value(envLines == 0 ? "None" : envLines + (envLines == 1 ? " line: " : " lines: ") + env.replace('\n', ' ')).chevron(a));
+        advanced.add(new Ui.Setting(a, "🔑", "Export vk_pipelines.keys", v -> { SoakHelper.exportKeys(a, id); again.run(); })
+                .value(SoakHelper.keysStatus(a, id)).chevron(a));
+        advanced.add(new Ui.Setting(a, "📦", "Export PR Bundle (.zip)", v -> SoakHelper.exportPrBundle(a, id))
+                .value("Latest log + PSS + summary + keys -> Download/PeanutsLogs/" + id).chevron(a));
+        advanced.add(new Ui.Setting(a, "🧹", "Clear temp cache (" + id + ")", v -> new dev.peanuts.ui.Sheet(a)
+                .setTitle("Clear temp cache · " + g.name)
+                .setMessage("Delete temp/" + id + " (pipeline cache & vk_pipelines.keys) for a fresh-cache soak test? Your saves are not touched.")
+                .setPositiveButton("Clear", (x, w) -> { SoakHelper.clearTempCache(a, id); again.run(); })
+                .setNegativeButton("Cancel", null).show())
+                .value(SoakHelper.tempStatus(a, id)).chevron(a));
 
         options.rows.addView(dev.peanuts.mods.CheatsPage.entry(a, id, g.name, g.gameDir, g.packDir, again));   // PEANUTS: Mods & Cheats, above Companion: its page has the cheats and the Mods section (install, on/off, delete; a code mod's build with mods)
         options.rows.addView(dev.peanuts.settings.CompanionSection.view(a, id, dev.peanuts.settings.CompanionSection.root(g.packDir)));   // PEANUTS: the Companion section (install/update/remove, second screen)

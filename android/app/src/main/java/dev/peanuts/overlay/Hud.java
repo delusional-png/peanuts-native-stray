@@ -172,7 +172,9 @@ public final class Hud {
                     FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow)));
         }
         String drv = driver;
-        if (has.test("driver") && drv != null) { Row r = new Row(2, "", drv); r.color = GREY; rows.add(r); }   // a centred caption (RowSpan), not counted in the width
+        if (has.test("driver") && drv != null) { Row r = new Row(2, "", drv); r.color = GREY; rows.add(r); }
+        String soak = dev.nxnative.android.SoakHelper.hudLine();
+        if (soak != null) { Row r = new Row(2, "Soak", soak); r.color = GREY; rows.add(r); }   // a centred caption (RowSpan), not counted in the width
         boolean hasGraph = false;
         for (Row r : rows) hasGraph |= r.hist != null;
         if (!hasGraph) graphOff();   // no bars in this block: the host paints none
