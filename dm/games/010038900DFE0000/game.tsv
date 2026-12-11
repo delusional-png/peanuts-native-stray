@@ -2,41 +2,42 @@
 # Format: see dm/games/README.md
 
 # ---- Identity ----
-title_id010038900DFE0000
-program_id010038900DFE0000
+title_id	010038900DFE0000
+program_id	010038900DFE0000
+baseline	1
 
 # ---- App ----
-nameWhat Remains of Edith Finch
-ipaEdithFinch.ipa
-app_categorypublic.app-category.games
+name	What Remains of Edith Finch
+ipa	EdithFinch.ipa
+app_category	public.app-category.games
 
 # ---- Versions ----
-buildv01.0.0main=e9578a470b1758517b18672d3b5ce1c1subsdk0=1bfa289d84f5608331f88deedf2005c1sdk=6bfe1085ed54bdf0dcc5d0ea0262b7c3
-packagev0
-shader_versionsv0
+build	v0	1.0.0	main=e9578a470b1758517b18672d3b5ce1c1	subsdk0=1bfa289d84f5608331f88deedf2005c1	sdk=6bfe1085ed54bdf0dcc5d0ea0262b7c3
+package	v0
+shader_versions	v0
 
 # ---- Files ----
-modulesmain subsdk0 sdk
-romfs_markerFinchGame/Content/Paks/FinchGame-Switch.pak
-zip_store.pak
+modules	main subsdk0 sdk
+romfs_marker	FinchGame/Content/Paks/FinchGame-Switch.pak
+zip_store	.pak
 
 # ---- Memory ----
 # Unreal Engine 4.20 (FMallocBinned3 cut by ue_malloc.py / ue_region.py)
-mem_reserve0x1028000000
-mem_alias0x1000000000
+mem_reserve	0x1028000000
+mem_alias	0x1000000000
 # 80 MB system resource from the game's NPDM
-sys_resource0x5000000
+sys_resource	0x5000000
 
 # ---- Shader split ----
-shader_groupsshaderarchive-global-=global shaderarchive-=game
-shader_noteWhat Remains of Edith Finch shaders
+shader_groups	shaderarchive-global-=global shaderarchive-=game
+shader_note	What Remains of Edith Finch shaders
 # The game sets the NVN near plane to zero during startup
-depth_modezero
+depth_mode	zero
 
 # ---- Graphics ----
 # Qualcomm system driver crashes on loading screen on Adreno 750 and hits shader/reflection issues on Adreno 840 (README.md); suggest Turnip
-recommenddriver.id=8driver=18
+recommend	driver.id=8	driver=18
 
 # ---- Frame rate ----
 # Shared Unreal limiter finds t.MaxFPS and rhi.SyncInterval by name
-fps_target60
+fps_target	60
