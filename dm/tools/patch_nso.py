@@ -1650,12 +1650,34 @@ def jump_guarded_paths(insl, j):   # PEANUTS(upstream-candidate): Spyro Reignite
         n2 = int(mc.group(2), 0) + 1
         if tb is None or tb < 0 or tb + 4 * n2 > len(IMG): return None
         return {tb + struct.unpack_from('<i', IMG, tb + 4 * z)[0] for z in range(n2)}
+    def func_slice():
+        """Narrow a multi-function pieces() slice to the branch-closed range around j (bounded by ret/b with no crossing conditional branch or short b<=16KB,
+        and no direct branch from outside entering its interior), so an unrelated function's br in the same piece does not reject this site"""
+        a2i = {p.address: i for i, p in enumerate(insl)}
+        cross = [0] * (len(insl) + 1)
+        for i, p in enumerate(insl):
+            cond = p.mnemonic in ('cbz', 'cbnz', 'tbz', 'tbnz') or p.mnemonic.startswith('b.')
+            if cond or (p.mnemonic == 'b' and abs(p.operands[-1].imm - p.address) <= 0x4000):
+                ti = a2i.get(p.operands[-1].imm)
+                if ti is not None:
+                    a, b = (i, ti) if i < ti else (ti, i)
+                    cross[a + 1] += 1; cross[b + 1] -= 1
+        for x in range(1, len(cross)): cross[x] += cross[x - 1]
+        lo, hi = j, j + 1
+        while lo > 0 and not (cross[lo] == 0 and insl[lo - 1].mnemonic in ('ret', 'b')): lo -= 1
+        while hi < len(insl) and not (cross[hi] == 0 and insl[hi - 1].mnemonic in ('ret', 'b')): hi += 1
+        if lo == 0 and hi == len(insl): return None
+        lo_a, hi_a = insl[lo].address, insl[hi - 1].address + 4
+        if any(branch(p) and not (lo <= i < hi) and lo_a < p.operands[-1].imm < hi_a for i, p in enumerate(insl)): return None
+        return insl[lo:hi], j - lo
     # every other indirect branch of the function must be a table whose targets are known: each is a predecessor of its targets (and of nothing else)
     tables = []
     for i, p in enumerate(insl):
         if p.mnemonic == 'br' and i != j:
             t = plain_table(i)
-            if t is None: return None
+            if t is None:
+                sub = func_slice()
+                return jump_guarded_paths(*sub) if sub is not None else None
             tables.append((i, t))
     for i, t in tables:
         for x in t: preds.setdefault(x, []).append(i)

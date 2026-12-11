@@ -672,6 +672,27 @@ class GuardedPaths(unittest.TestCase):
     def test_other_switches_must_have_known_targets(self):
         self.assertIsNone(self.run_site(self.words(w8=BR(3))))   # br x3 of no known table: it may lead anywhere
 
+    def test_unrelated_function_br_in_multi_function_piece(self):
+        # Simulate a no-unwind pieces() chunk: unrelated functions with unknown br separated by ret before and after our function
+        prefix = [BR(3), RET]
+        shift = 4 * len(prefix)
+        for i, target in enumerate(self.TARGETS):
+            struct.pack_into('<i', IMG, self.TABLE + 4 * i, (target + shift) - self.TABLE)
+        w = prefix + self.words() + [BR(4), RET]
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
+        ins = [p for i, word in enumerate(w) for p in md.disasm(struct.pack('<I', word), 4 * i)]
+        j = next(i for i, p in enumerate(ins) if p.mnemonic == 'br' and p.op_str == 'x18')
+        self.assertEqual(scope['jump_guarded_paths'](ins, j), [t + shift for t in self.TARGETS])
+        # A direct branch from an earlier function into the interior of our function must still be refused
+        bad = [BR(3), B(4, 24), RET]
+        shift2 = 4 * len(bad)
+        for i, target in enumerate(self.TARGETS):
+            struct.pack_into('<i', IMG, self.TABLE + 4 * i, (target + shift2) - self.TABLE)
+        w2 = bad + self.words() + [BR(4), RET]
+        ins2 = [p for i, word in enumerate(w2) for p in md.disasm(struct.pack('<I', word), 4 * i)]
+        j2 = next(i for i, p in enumerate(ins2) if p.mnemonic == 'br' and p.op_str == 'x18')
+        self.assertIsNone(scope['jump_guarded_paths'](ins2, j2))
+
 # PEANUTS end
 
 if __name__ == '__main__': unittest.main()
