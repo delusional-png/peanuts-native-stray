@@ -2356,3 +2356,10 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Cause:** A recording can switch guest blocks with AddCommandMemory. Its handle stays in the first block. Treating all bytes from that handle through the last jump as one range makes an unrelated grant in the gap release the live host segment. Two command lists then jump to the same segment and the later one overwrites the first list's tail.
 - **Fix:** In hostseg_take limit the origin to the current recording within the latest guest grant. The byte count resets on a guest grant. Chained host segments inherit the original range. The t_nvn regression checks that a grant in the gap preserves the report and a grant covering the actual jump releases the tail.
 - **Found on:** Borderlands 3 Ultimate Edition 1.0.3, AYN Odin3, Android 15, Turnip Gen8 V41. The Spendopticon reproduced this on a 0.2.0 build.
+
+### Bindless storage image descriptor table capped at 65,536 slots (Android)
+
+- **Symptom:** `[RED] vk: texture ID 65588 beyond the table` when a game registers storage images at pool IDs above 65,535.
+- **Cause:** `bindless_init_once()` in `engine/gfx/vk_android/vka_tex.c` capped `g_nimg_slots` at `1u << 16` (65,536) even when the device reported a larger `maxDescriptorSetUpdateAfterBindStorageImages` limit, whereas `g_ntex_slots` was capped at `1u << 20`.
+- **Fix:** raise the `g_nimg_slots` cap from `1u << 16` to `1u << 20` (still clamped to the device's `maxDescriptorSetUpdateAfterBindStorageImages` and `maxPerStageDescriptorUpdateAfterBindStorageImages` limits).
+- **Found on:** MLB The Show 26 (`0100AA7024094000`, 1.0.17, SDK 19.3.11; AYN Thor with Turnip T30; profile follows in a separate PR).
