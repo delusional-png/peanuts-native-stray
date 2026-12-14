@@ -382,6 +382,7 @@ static _Thread_local int t_vl_run;
 static pthread_mutex_t g_vlmu;
 static int target_cube_compat(const vka_img *a, const tex_t *t) {
     if (a->d.target == t->d.target) return a->d.depth == t->d.depth;
+    if (!VKA_ENV("DM_VK_CUBE_SHARE", 1)) return 0;   // a default gate (env_switches.tsv): 0 = targets must be equal, as before
     // 2D_ARRAY, CUBEMAP and CUBEMAP_ARRAY share one layered 2D block-linear layout (nvn_tex.c) and one
     // VK_IMAGE_TYPE_2D image when CUBE_COMPATIBLE was set at creation (img_create_: square, layers a multiple of 6, 1 sample, non-sparse).
     // MLB The Show 26 builds its HDR IBL cubemaps as 2D_ARRAY (target 4) and samples them as CUBEMAP (target 8) over the same storage.
@@ -2130,7 +2131,8 @@ static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     if (compressed(&src->f) || !compressed(&dst->f) || src->f.bpb != dst->f.bpb) return 0;
     // a full-mip-chain BC texture has 1-2 more mip levels than its (W/bw)x(H/bh) uncompressed
     // block alias can have (4x2, 2x1 and 1x1 BC mips are all 1x1 blocks); copy all matching levels 0..min(src->levels, dst->levels)-1.
-    if (!src->levels || !dst->levels || src->layers != dst->layers || src->depth != 1 || dst->depth != 1 || src->samples != 1 || dst->samples != 1) return 0;
+    if (!VKA_ENV("DM_VK_BC_ALIAS_LEVELS", 1)) { if (src->levels != dst->levels || src->layers != dst->layers) return 0; }   // a default gate (env_switches.tsv): 0 = equal level counts, as before
+    else if (!src->levels || !dst->levels || src->layers != dst->layers || src->depth != 1 || dst->depth != 1 || src->samples != 1 || dst->samples != 1) return 0;
     uint32_t bw = (dst->w + dst->f.bw - 1) / dst->f.bw, bh = (dst->h + dst->f.bh - 1) / dst->f.bh;
     return src->w == bw && src->h == bh;
 }
@@ -2166,7 +2168,7 @@ static void bc_sync_queue_rect_locked(vka_img *src, const bc_rect *rc) {
         else g_bc_sync[i].full = 1;
         return;
     }
-    if (g_nbc_sync >= BC_SYNC_MAX) { static _Atomic int full; if (!atomic_exchange(&full, 1)) VRED("bc alias sync: more than %d images wait for a copy into their block-compressed alias; the rest are skipped until the queue drains", BC_SYNC_MAX); return; }
+    if (g_nbc_sync >= (VKA_ENV("DM_VK_BC_ALIAS_LEVELS", 1) ? BC_SYNC_MAX : 64)) { static _Atomic int full; if (!atomic_exchange(&full, 1)) VRED("bc alias sync: more than %d images wait for a copy into their block-compressed alias; the rest are skipped until the queue drains", VKA_ENV("DM_VK_BC_ALIAS_LEVELS", 1) ? BC_SYNC_MAX : 64); return; }
     int has_dst = 0, lk;
     for (vka_img *o = live_first(src->mem, &lk); o; o = live_next(o, src->mem, &lk))
         if (bc_alias_match(src, o)) { has_dst = 1; break; }
@@ -5732,7 +5734,7 @@ void gpb_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNc
     int nz = r->depth > 0 ? r->depth : 1, is3d = t->d.target == NVN_TEXTURE_TARGET_3D;
     if (!bpb || r->width <= 0) return;
     size_t wb = (size_t)((r->width + bw - 1) / bw) * bpb, hb = (size_t)((r->height > 0 ? r->height : 1) + bh - 1) / bh, x0 = (size_t)(r->xoffset / bw) * bpb, y0 = (size_t)r->yoffset / bh;
-    vka_img *im = vka_ok() ? tex_acquire_for(t) : NULL;
+    vka_img *im = !vka_ok() ? NULL : VKA_ENV("DM_VK_READTEXELS_ALIAS", 1) ? tex_acquire_for(t) : vka_tex_acquire(t->serial);   // DM_VK_READTEXELS_ALIAS is a default gate (env_switches.tsv): 0 = by serial only, as before
     int gpu = im && im->gpu_owned, done = 0; const char *how = "storage";
     if (gpu) { done = rt_gpu(im, level, layer0, r, dst, row, img, wb, hb, nz); how = done ? "image (GPU-written)" : "storage (the GPU-written image could not be copied back)"; }
     if (!done && t->mem) {   // from guest storage
