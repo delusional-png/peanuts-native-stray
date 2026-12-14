@@ -37,3 +37,7 @@ sys_resource	0x0
 # ---- Shader split ----
 shader_groups	/NSW/=nsw /AND/=and /CROSS/=cross /PS4/=ps4 /FLUX/=flux /FRONTEND/=frontend /PS5/=ps5 /BOOT/=boot
 shader_note	MLB The Show 26 shaders
+
+# ---- Compatibility ----
+# takes the default gates the NVN / Vulkan fixes for this game ship behind: DM_VK_CUBE_SHARE, DM_VK_BC_ALIAS_LEVELS and DM_VK_READTEXELS_ALIAS (epoch 4), DM_VK_IMG_SLOTS (5); the note's Found on this game
+baseline	5
