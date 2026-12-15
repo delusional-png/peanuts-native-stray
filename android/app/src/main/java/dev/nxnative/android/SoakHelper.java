@@ -61,8 +61,9 @@ public final class SoakHelper {
     private static final String PREF="peanuts", K_ON="soak_helper_enabled";
     public static boolean isEnabled(Context c){return c!=null&&c.getSharedPreferences(PREF,0).getBoolean(K_ON,true);}
     public static void setEnabled(Context c,boolean on){if(c==null)return;c.getSharedPreferences(PREF,0).edit().putBoolean(K_ON,on).apply();if(!on){stopSampler();
-        if(!isEnabled(c)){activeLog=null;startElapsedMs=0L;lastPssMb=-1;peakPssMb=0;finished=true;return;}activeLog=null;startElapsedMs=0L;lastPssMb=-1;peakPssMb=0;finished=true;}}
+        activeLog=null;startElapsedMs=0L;lastPssMb=-1;peakPssMb=0;finished=true;}}
     public static synchronized void startRun(Context c, String titleId, File logFile, String driverLabel) {
+        if (!isEnabled(c)) { stopSampler(); activeLog = null; startElapsedMs = 0L; lastPssMb = -1; peakPssMb = 0; finished = true; return; }
         stopSampler();
         activeTitleId = titleId != null ? titleId.toUpperCase(Locale.ROOT) : "UNKNOWN";
         activeDriver = sanitize(driverLabel != null && !driverLabel.isEmpty() ? driverLabel : "System");

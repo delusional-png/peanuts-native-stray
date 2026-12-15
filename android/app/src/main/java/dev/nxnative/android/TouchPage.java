@@ -166,6 +166,7 @@ public final class TouchPage extends Activity {
         feel.addView(toggle("beside", "Touch beside the buttons", "Goes to the game's touch screen", "beside", ControllerSettings.BESIDE).view);
         feel.addView(stickRow(false));
         feel.addView(stickRow(true));
+        feel.addView(toggle("controller", "Double-tap stick for L3 / R3", "Double-tap and hold a stick to click L3 or R3 while steering", "stick_dtap", ControllerSettings.STICK_DOUBLE_TAP).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
 
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
