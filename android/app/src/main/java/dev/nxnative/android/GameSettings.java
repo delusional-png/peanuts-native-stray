@@ -338,6 +338,7 @@ final class GameSettings {
         int envLines = env.isEmpty() ? 0 : env.split("\n").length;
         advanced.add(new Ui.Setting(a, "📝", "Extra environment", v -> env(a, g, again))
                 .value(envLines == 0 ? "None" : envLines + (envLines == 1 ? " line: " : " lines: ") + env.replace('\n', ' ')).chevron(a));
+        advanced.add(new Ui.Setting(a,"🧪","Soak Helper (auto logs & PSS)",null).toggle(a,SoakHelper.isEnabled(a),(b,on)->{SoakHelper.setEnabled(a,on);again.run();}).says("Auto-samples PSS and exports logs on exit","Off: no auto PSS or log export"));
         advanced.add(new Ui.Setting(a, "🔑", "Export vk_pipelines.keys", v -> { SoakHelper.exportKeys(a, id); again.run(); })
                 .value(SoakHelper.keysStatus(a, id)).chevron(a));
         advanced.add(new Ui.Setting(a, "📦", "Export PR Bundle (.zip)", v -> SoakHelper.exportPrBundle(a, id))

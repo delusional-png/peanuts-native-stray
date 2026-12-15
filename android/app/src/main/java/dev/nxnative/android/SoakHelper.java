@@ -58,6 +58,10 @@ public final class SoakHelper {
     private static Handler pssHandler;
     private static Runnable pssTick;
 
+    private static final String PREF="peanuts", K_ON="soak_helper_enabled";
+    public static boolean isEnabled(Context c){return c!=null&&c.getSharedPreferences(PREF,0).getBoolean(K_ON,true);}
+    public static void setEnabled(Context c,boolean on){if(c==null)return;c.getSharedPreferences(PREF,0).edit().putBoolean(K_ON,on).apply();if(!on){stopSampler();
+        if(!isEnabled(c)){activeLog=null;startElapsedMs=0L;lastPssMb=-1;peakPssMb=0;finished=true;return;}activeLog=null;startElapsedMs=0L;lastPssMb=-1;peakPssMb=0;finished=true;}}
     public static synchronized void startRun(Context c, String titleId, File logFile, String driverLabel) {
         stopSampler();
         activeTitleId = titleId != null ? titleId.toUpperCase(Locale.ROOT) : "UNKNOWN";
@@ -91,7 +95,7 @@ public final class SoakHelper {
     }
 
     public static synchronized void finishRun(Context c) {
-        if (finished || activeLog == null) return;
+        if(!isEnabled(c)||finished||activeLog==null)return;
         finished = true;
         samplePss();
         stopSampler();
@@ -104,7 +108,8 @@ public final class SoakHelper {
     }
 
     /** Called from MainActivity to export any crashed run whose .soak.meta marker is still on disk. */
-    public static void flushPending(Context c) {
+    public static void flushPending(Context c){
+        if(!isEnabled(c))return;
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             File dir = LogProvider.dir(app);
