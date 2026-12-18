@@ -83,6 +83,9 @@ jobs:
           TITLE_ID: ${{ inputs.title_id }}
         run: |
           chmod +x app/gradlew
+          if ! grep -q "52504e50e90b2acb" kits/first-versions.tsv; then
+            printf 'profile_schema\t52504e50e90b2acb\t0.2.2\n' >> kits/first-versions.tsv
+          fi
           python3 scripts/kits.py build --unsigned --add "$TITLE_ID"
 
       - name: Download and verify mistel
