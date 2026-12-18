@@ -2401,4 +2401,11 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Cause:** `mtl_read_texels()` in `engine/gfx/vk_android/vka_tex.c` looked up the live Vulkan image only by `t->serial` (`vka_tex_acquire`). When the game creates a fresh `NVNtexture` object over pool storage already written on the GPU through an earlier texture object and calls `nvnTextureReadTexels` before ever binding the new object to the replay, `map_get(t->serial)` returns `NULL` and falls back to reading untouched guest RAM.
 - **Fix:** `tex_acquire_for()` in `engine/gfx/vk_android/vka_tex.c` checks `map_get(t->serial)` first and falls back to `live_first(t->mem)` for a live `gpu_owned` image matching `same_shape(o, t, &f, 0)` (the sharing predicate `vka_tex_get_` uses, with `learn` 0: a CPU read never records a view-format pair or logs).
 - **Switch:** `DM_VK_READTEXELS_ALIAS` (live, default 1, a default gate at epoch 4): `0` looks the image up by serial only, as before.
+
+### Bindless storage image descriptor table capped at 65,536 slots (Android)
+
+- **Symptom:** `[RED] vk: texture ID 65588 beyond the table` when a game registers storage images at pool IDs above 65,535.
+- **Cause:** `bindless_init_once()` in `engine/gfx/vk_android/vka_tex.c` capped `g_nimg_slots` at `1u << 16` (65,536) even when the device reported a larger `maxDescriptorSetUpdateAfterBindStorageImages` limit, whereas `g_ntex_slots` is capped at `1u << 20`.
+- **Fix:** raise the `g_nimg_slots` cap from `1u << 16` to `1u << 18` (`DM_VK_IMG_SLOTS`) (still clamped to the device's `maxDescriptorSetUpdateAfterBindStorageImages` and `maxPerStageDescriptorUpdateAfterBindStorageImages` limits).
+- **Switch:** `DM_VK_IMG_SLOTS` (read when the device is set up, default 262144 = `1u << 18`, a default gate at epoch 5: a game whose `baseline` is below it keeps 65536). The cap is `1u << 18`, a quarter of the sampled-image table's `1u << 20`, and the device limits still bound it.
 - **Found on:** MLB The Show 26 (`0100AA7024094000`, 1.0.17, SDK 19.3.11; AYN Thor with Turnip T30; profile follows in a separate PR).
