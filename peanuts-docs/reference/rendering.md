@@ -2378,4 +2378,27 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Symptom:** `[RED] vk: vertex attribute format 0x3e is not mapped`, dropping or misreading vertex attributes using `NVN_FORMAT_RGB10A2UI` (or `RGB10A2I`, `RGB10A2_UI2F`, `RGB10A2_I2F`).
 - **Cause:** `vin_format()` in `engine/gfx/vk_android/vka_draw.c` lacked mappings for NVN formats `0x3E` (`RGB10A2UI`), `0x6A` (`RGB10A2I`), `0x6B` (`RGB10A2_UI2F`), and `0x6C` (`RGB10A2_I2F`).
 - **Fix:** map `0x3E` / `0x6A` / `0x6B` / `0x6C` to `VK_FORMAT_A2B10G10R10_{UINT,SINT,USCALED,SSCALED}_PACK32` in `vin_format()`, with full `want` / `*retype` / `*changed` handling.
+
+### Cube-compatible `2D_ARRAY` and `CUBEMAP` target sharing (Android)
+
+- **Symptom:** environment reflections and image-based lighting render pitch black (uniforms, helmets, gear, and player faces dark) when the game renders cubemap faces through a `2D_ARRAY` render target and samples the same pool storage through a `CUBEMAP` texture.
+- **Cause:** `same_shape()` in `engine/gfx/vk_android/vka_tex.c` required exact `o->d.target == t->d.target`, so a `CUBEMAP` / `CUBEMAP_ARRAY` texture over a `2D_ARRAY` render target's pool storage created a separate zero-filled image instead of sharing the live `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT` image.
+- **Fix:** allow `2D_ARRAY` and `CUBEMAP` / `CUBEMAP_ARRAY` targets to match in `same_shape()` (`target_cube_compat()`) when the live image carries `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT`.
+- **Switch:** `DM_VK_CUBE_SHARE` (live, default 1, a default gate at epoch 4: a game whose `baseline` is below it keeps 0, the targets-must-be-equal rule of before).
+- **Found on:** MLB The Show 26 (`0100AA7024094000`, 1.0.17, SDK 19.3.11; AYN Thor with Turnip T30; profile follows in a separate PR).
+
+### Block-compressed alias sync across differing mip counts (Android)
+
+- **Symptom:** GPU-encoded `BC1`/`BC3`/`BC7` textures (such as dynamically composited player face textures) render black or stale when a compute shader writes a 1-mip raw `RGBA32UI`/`RG32UI` alias over pool storage sampled as a multi-mip compressed texture, or when more than 64 compressed aliases are composited in a single frame.
+- **Cause:** `bc_alias_match()` in `engine/gfx/vk_android/vka_tex.c` required `src->levels == dst->levels`, rejecting 1-mip compute aliases writing mip 0 of a multi-mip BC image, and `BC_SYNC_MAX` capped queued alias copies at 64 per frame.
+- **Fix:** allow `src->levels <= dst->levels` in `bc_alias_match()` (copying only the levels present in `src`), and raise `BC_SYNC_MAX` from 64 to 256.
+- **Switch:** `DM_VK_BC_ALIAS_LEVELS` (live, default 1, a default gate at epoch 4): `0` keeps the equal-level-count rule and the 64-image queue of before.
+- **Found on:** MLB The Show 26 (`0100AA7024094000`, 1.0.17, SDK 19.3.11; AYN Thor with Turnip T30; profile follows in a separate PR).
+
+### `nvnTextureReadTexels` on a fresh texture object aliasing GPU-written storage (Android)
+
+- **Symptom:** CPU readback via `nvnTextureReadTexels` returns all zeros even though the texture's pool storage was just written on the GPU (causing CPU-sampled shader constants such as Create-a-Player skin tone `fp_c3[1]` to stay `(0, 0, 0, 0)` and faces to render pitch black).
+- **Cause:** `mtl_read_texels()` in `engine/gfx/vk_android/vka_tex.c` looked up the live Vulkan image only by `t->serial` (`vka_tex_acquire`). When the game creates a fresh `NVNtexture` object over pool storage already written on the GPU through an earlier texture object and calls `nvnTextureReadTexels` before ever binding the new object to the replay, `map_get(t->serial)` returns `NULL` and falls back to reading untouched guest RAM.
+- **Fix:** `tex_acquire_for()` in `engine/gfx/vk_android/vka_tex.c` checks `map_get(t->serial)` first and falls back to `live_first(t->mem)` for a live `gpu_owned` image matching `same_shape(o, t, &f, 0)` (the sharing predicate `vka_tex_get_` uses, with `learn` 0: a CPU read never records a view-format pair or logs).
+- **Switch:** `DM_VK_READTEXELS_ALIAS` (live, default 1, a default gate at epoch 4): `0` looks the image up by serial only, as before.
 - **Found on:** MLB The Show 26 (`0100AA7024094000`, 1.0.17, SDK 19.3.11; AYN Thor with Turnip T30; profile follows in a separate PR).
