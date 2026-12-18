@@ -1,0 +1,90 @@
+# Build one game's unsigned kit on the v0.2.2.1-1 tree, with the game's profile from the stray core-v2 branch.
+# The base tree is the released v0.2.2.1-1 (android/, peanuts/, dm/ layout); only dm/games/<title ID>/ and its kit notes come from the stray branch.
+name: Build v0.2.2 Kit (single game)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout peanuts-native v0.2.2.1-1
+        uses: actions/checkout@v4
+        with:
+          repository: igawa6/peanuts-native
+          ref: v0.2.2.1-1
+          path: .
+          persist-credentials: false
+
+      - name: Checkout stray core-v2 game data
+        uses: actions/checkout@v4
+        with:
+          repository: delusional-png/peanuts-native-stray
+          ref: core-v2-0100092021c80000
+          path: tr_src
+          persist-credentials: false
+
+      - name: Copy the game's profile and kit notes
+        run: |
+          cp -a tr_src/games/0100092021C80000 dm/games/0100092021C80000
+          cp -a tr_src/kits/games/0100092021C80000.tsv peanuts/kits/games/0100092021C80000.tsv
+          rm -rf tr_src
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configure Android SDK 36 and NDK 28.2
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for cand in "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"; do
+            if [ -x "$cand" ]; then SDKMANAGER="$cand"; break; fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+              "platforms;android-36" \
+              "build-tools;36.0.0" \
+              "ndk;28.2.13676358"
+          fi
+          echo "sdk.dir=$SDK_ROOT" > android/local.properties
+          echo "sdk.dir=$SDK_ROOT" > android/app/local.properties
+
+      - name: Build unsigned kit
+        run: |
+          chmod +x android/app/gradlew
+          python3 peanuts/scripts/kits.py build --unsigned --add 0100092021C80000
+
+      - name: Verify kit.tsv profile_schema
+        run: |
+          ZIP="android/app/build/nxkits-unsigned/kit-0100092021C80000-unsigned.zip"
+          test -f "$ZIP"
+          unzip -p "$ZIP" kit.tsv > "$RUNNER_TEMP/kit.tsv"
+          LINE="$(awk -F'\t' '$1 == "profile_schema" { print }' "$RUNNER_TEMP/kit.tsv")"
+          echo "kit.tsv profile_schema line: ${LINE:-<missing>}"
+          [ "$LINE" = "$(printf 'profile_schema\t52504e50828b4e5c')" ]
+
+      - name: Upload unsigned kit artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v022-kit-0100092021C80000-unsigned
+          path: android/app/build/nxkits-unsigned/kit-0100092021C80000-unsigned.zip
