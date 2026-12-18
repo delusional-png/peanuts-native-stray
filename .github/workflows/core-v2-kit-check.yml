@@ -1,0 +1,83 @@
+name: Core-v2 Kit & Profile Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to check and build unsigned kit from'
+        required: true
+        type: string
+      title_id:
+        description: '16-char uppercase Title ID (e.g. 0100092021C80000)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check-and-kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch davdxpx/core-v2
+        run: git fetch https://github.com/davdxpx/peanuts-native.git core-v2:refs/remotes/davdxpx/core-v2
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install lint requirements
+        run: |
+          if [ -f .github/requirements/lint.txt ]; then
+            python3 -m pip install -r .github/requirements/lint.txt
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Run profile, kit, and docs checks
+        env:
+          TITLE_ID: ${{ inputs.title_id }}
+        run: |
+          python3 scripts/pr_ready.py --base davdxpx/core-v2
+          sh scripts/check-profiles.sh "$TITLE_ID"
+          python3 scripts/kits.py equivalence --only "$TITLE_ID"
+          python3 packer/tests/test_docs.py
+
+      - name: Build unsigned kit zip
+        env:
+          TITLE_ID: ${{ inputs.title_id }}
+        run: python3 scripts/kits.py build --unsigned --add "$TITLE_ID"
+
+      - name: Download and verify mistel
+        run: |
+          mkdir -p "$RUNNER_TEMP/mistel"
+          curl -fsSL -o "$RUNNER_TEMP/mistel.tar.gz" \
+            https://github.com/davdxpx/mistel/releases/download/app-v0.3.1/mistel-0.3.1-linux-x86_64.tar.gz
+          tar -xzf "$RUNNER_TEMP/mistel.tar.gz" -C "$RUNNER_TEMP/mistel"
+          MISTEL_BIN="$(find "$RUNNER_TEMP/mistel" -type f -name mistel | head -n 1)"
+          cp "$MISTEL_BIN" ./mistel
+          chmod +x ./mistel
+          ./mistel --version
+
+      - name: Upload unsigned kit artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-kit-${{ inputs.title_id }}
+          path: app/build/nxkits-unsigned/*
