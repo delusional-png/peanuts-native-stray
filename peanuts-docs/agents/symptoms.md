@@ -1035,6 +1035,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android) rectangular dark-box dropouts aligned to `32x32` screen tiles across lit floors and pillars in clustered-lighting passes, shifting with camera pitch; no Vulkan validation or shader errors. → [Multi-target GlobalToStorage bounds checks on non-c0 uniform pointers return zero (Android)](../reference/rendering.md#multi-target-globaltostorage-bounds-checks-on-non-c0-uniform-pointers-return-zero-android)
 - Gameplay freezes after loading or moving while the Android menu stays responsive. The game waits for an end timestamp that was recorded but never replayed. → [NVN command tails reused across disjoint guest grants](../reference/rendering.md#nvn-command-tails-reused-across-disjoint-guest-grants)
 - `[RED] bind handle count 119` or `[RED] bind handle count 121` flooded across frames, with the game's texture/image binds dropped. → [Command-buffer handle binds over 32 handles](../reference/rendering.md#command-buffer-handle-binds-over-32-handles)
+- `[RED] vk: vertex attribute format 0x3e is not mapped`, dropping or misreading vertex attributes using `NVN_FORMAT_RGB10A2UI` (or `RGB10A2I`, `RGB10A2_UI2F`, `RGB10A2_I2F`). → [Packed 10-10-10-2 integer and scaled vertex attribute formats (Android)](../reference/rendering.md#packed-10-10-10-2-integer-and-scaled-vertex-attribute-formats-android)
 
 ## Shaders
 
