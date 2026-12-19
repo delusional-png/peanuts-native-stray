@@ -16,6 +16,8 @@ public final class ControllerSettings {
     public static final boolean FIT = true, GRID = true, HAPTICS = true, BUTTON = true;
     /** Touch beside the buttons ("beside"): a touch on no control goes to the game's touchscreen (off: nowhere) */
     public static final boolean BESIDE = true;
+    /** Double-tap stick for L3 / R3 ("stick_dtap"): double-tap and hold a stick to click L3 or R3 while steering */
+    public static final boolean STICK_DOUBLE_TAP = true;
     /** Hide after no touch ("hide_after", seconds, AutoHide.AFTER; 0: Off) */
     public static final int HIDE_AFTER = 0;
     /** Grid size ("grid_size", dp): a dragged centre lands on a multiple of it */
@@ -29,7 +31,7 @@ public final class ControllerSettings {
 
     /** The settings a game can have of its own (the game page's On-screen controller, the quick menu in a game): Show, the show / hide button, Hide after no
      *  touch, Size, Opacity, Fit to screen, Vibrate, Touch beside the buttons, Left stick, Right stick, Swipe sensitivity and Skin */
-    public static final String[] PER_GAME = {"mode", "button", "hide_after", "scale", "opacity", "fit", "haptics", "beside", "stick_l", "stick_r", "swipe", "skin"};
+    public static final String[] PER_GAME = {"mode", "button", "hide_after", "scale", "opacity", "fit", "haptics", "beside", "stick_l", "stick_r", "stick_dtap", "swipe", "skin"};
 
     /** A setting's pref for one game ("<key>@<title ID>"), or for every game without a title ID */
     public static String gameKey(String key, String titleId) { return titleId == null ? key : key + "@" + titleId; }

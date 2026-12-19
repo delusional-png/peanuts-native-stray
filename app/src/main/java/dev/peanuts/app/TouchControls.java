@@ -182,6 +182,7 @@ final class TouchControls extends View {
         hideAfter = p.getInt(own(p, "hide_after"), ControllerSettings.HIDE_AFTER);
         beside = p.getBoolean(own(p, "beside"), ControllerSettings.BESIDE);
         swipeSens = p.getFloat(own(p, "swipe"), ControllerSettings.SWIPE);
+        stickDoubleTap = p.getBoolean(own(p, "stick_dtap"), ControllerSettings.STICK_DOUBLE_TAP);
         painter.skin = Skins.load(getContext(), p.getString(own(p, "skin"), ""));   // "": the default look; a skin that cannot be read draws as none
     }
 
@@ -309,6 +310,39 @@ final class TouchControls extends View {
     // a floated pointer waits for its first move (StickFloat.settle), the host told nothing yet: when it came down (event time; -1, not waiting) and where
     private final long[] waitT = {-1, -1};
     private final float[] waitX = new float[2], waitY = new float[2];
+    private boolean stickDoubleTap = ControllerSettings.STICK_DOUBLE_TAP;
+    private static final long STICK_DTAP_MS = 320, STICK_CLICK_MIN_MS = 60;
+    private final long[] stickLastDown = new long[2], stickClickDownAt = new long[2];
+    private final float[] stickLastX = new float[2], stickLastY = new float[2];
+    private final int[] stickClickPtr = {-1, -1};
+    private final boolean[] stickClickHas = new boolean[2];
+    private final float[] stickClickX = new float[2], stickClickY = new float[2];
+    private final Runnable[] stickClickUp = new Runnable[2];
+
+    private void releaseStickClick(int s, boolean immediate) {
+        if (stickClickUp[s] != null) { removeCallbacks(stickClickUp[s]); stickClickUp[s] = null; }
+        if (stickClickPtr[s] < 0) return;
+        stickClickPtr[s] = -1;
+        if (!input) return;
+        long heldMs = android.os.SystemClock.uptimeMillis() - stickClickDownAt[s];
+        if (immediate || heldMs >= STICK_CLICK_MIN_MS) {
+            Native.touch2(MotionEvent.ACTION_POINTER_UP, 40 + s, stickClickX[s], stickClickY[s], 0);
+        } else {
+            final int sid = 40 + s; final float sx = stickClickX[s], sy = stickClickY[s];
+            Runnable up = stickClickUp[s] = () -> { stickClickUp[s] = null; if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, sid, sx, sy, 0); };
+            postDelayed(up, STICK_CLICK_MIN_MS - heldMs);
+        }
+    }
+
+    private void clearStickClicks() {
+        for (int s = 0; s < 2; s++) {
+            if (stickClickUp[s] != null) { removeCallbacks(stickClickUp[s]); stickClickUp[s] = null; }
+            if (stickClickPtr[s] >= 0) {
+                stickClickPtr[s] = -1;
+                if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 40 + s, stickClickX[s], stickClickY[s], 0);
+            }
+        }
+    }
     /** Whether anything is drawn, the show / hide button included; onSwitch gets each change (GameActivity: the panel's handle) */
     private boolean visible() { return available && rule.shown(mode); }
     java.util.function.Consumer<Boolean> onSwitch;
@@ -327,7 +361,7 @@ final class TouchControls extends View {
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
         scheduleHide();
         Arrays.fill(pressed, 0); Arrays.fill(prev, 0); Arrays.fill(sticks, 0);
-        if (!active() || editing) Arrays.fill(floatId, -1);   // disabled: the host let go of every pointer (it keeps them while it stays enabled)
+        if (!active() || editing) { Arrays.fill(floatId, -1); clearStickClicks(); }   // disabled: the host let go of every pointer (it keeps them while it stays enabled)
         invalidate();
     }
 
@@ -454,15 +488,39 @@ final class TouchControls extends View {
         Arrays.fill(held, false); ownPtr.clear();
         tr = 10 * u; tx = w / 2f; ty = m + tr;   // small and faint (onDraw); its touch area is larger (onToggle)
         // The host's units: centres normalized to the view, radii in units of its height; a stick's grab ring is its own (input_map.c)
+        int[] scIdx = {-1, -1};
+        for (int i = 0; i < nHost; i++) {
+            if (kind[i] == BUTTON && buttons[i] == (1L << 4) && scIdx[0] < 0) scIdx[0] = i;
+            if (kind[i] == BUTTON && buttons[i] == (1L << 5) && scIdx[1] < 0) scIdx[1] = i;
+        }
+        int extra = 0;
+        for (int s = 0; s < 2; s++) if (scIdx[s] < 0 && nHost + extra < MAX) extra++;
+        int totalHost = nHost + extra;
         float[] f = new float[nHost * 6];
+        if (extra > 0) f = Arrays.copyOf(f, totalHost * 6);
         for (int i = 0; i < nHost; i++) {
             f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];
             f[6 * i + 3] = cx[i] / w - (kind[i] == STICK && smode[stick[i]] != StickFloat.FIXED ? PARK : 0); f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;
         }
-        int kept = input ? Native.touchControlsSet(f) : host ? -1 : nHost;   // without a host nothing is handed over, and everything is drawn
-        Arrays.fill(floatId, -1);   // a new layout: the host let go of every pointer
+        int nextHost = nHost;
+        for (int s = 0; s < 2; s++) {
+            if (scIdx[s] >= 0) {
+                stickClickHas[s] = true; stickClickX[s] = cx[scIdx[s]] / w; stickClickY[s] = cy[scIdx[s]] / h;
+            } else if (nextHost < totalHost) {
+                float px = -PARK - 2f - s, py = 0.5f;
+                f[6 * nextHost] = BUTTON; f[6 * nextHost + 1] = (s == 0 ? (1L << 4) : (1L << 5)); f[6 * nextHost + 2] = 0;
+                f[6 * nextHost + 3] = px; f[6 * nextHost + 4] = py; f[6 * nextHost + 5] = 0.05f;
+                nextHost++;
+                stickClickHas[s] = true; stickClickX[s] = px; stickClickY[s] = py;
+            } else {
+                stickClickHas[s] = false;
+            }
+        }
+        int kept = input ? Native.touchControlsSet(f) : host ? -1 : totalHost;   // without a host nothing is handed over, and everything is drawn
+        Arrays.fill(floatId, -1); clearStickClicks();   // a new layout: the host let go of every pointer
         boolean was = available;
         available = kept == nHost;
+        if (extra > 0) available = kept == totalHost;
         if (!available && was != available) note("on-screen controls: this host takes no layout (" + kept + "): not drawn");
         if (!editing) note(String.format(java.util.Locale.ROOT, "on-screen controls: %d in a %dx%d view (%.1f dp high, %.2f px a unit, screen %s, %s), picture x %.3f y %.3f, size %.2f, opacity %.2f, %s",
                 n, w, h, h / dp, u, prof, source, picX, picY, scale, opacity, active() ? "shown" : "hidden")
@@ -1125,6 +1183,21 @@ final class TouchControls extends View {
                 int fs = (smode[0] != StickFloat.FIXED || smode[1] != StickFloat.FIXED) && active()   // inactive: the touchscreen's; Hidden and Swipe: a stick takes its half
                         ? StickFloat.pick(n, kind, stick, cx, cy, r, floatId, e.getX(i), e.getY(i), smode, getWidth() / 2f) : -1;
                 if (fs >= 0 && onPicture(e.getX(i), e.getY(i)) && StickFloat.hit(n, kind, cx, cy, r, e.getX(i), e.getY(i)) != fs) fs = -1;   // on the picture: only a stick put there (the host has it parked)
+                int dtStick = -1; float dtRad = 0;
+                if (fs >= 0) { dtStick = stick[fs]; dtRad = r[fs]; }
+                else if (active()) { int sh = StickFloat.hit(nHost, kind, cx, cy, r, e.getX(i), e.getY(i)); if (sh >= 0 && kind[sh] == STICK) { dtStick = stick[sh]; dtRad = r[sh]; } }
+                if (stickDoubleTap && dtStick >= 0 && stickClickHas[dtStick] && stickClickPtr[dtStick] < 0) {
+                    float ex = e.getX(i), ey = e.getY(i);
+                    float maxDist = Math.max(dtRad * 2.2f, ViewConfiguration.get(getContext()).getScaledTouchSlop() * 4f);
+                    if (stickLastDown[dtStick] > 0 && now - stickLastDown[dtStick] <= STICK_DTAP_MS && Math.hypot(ex - stickLastX[dtStick], ey - stickLastY[dtStick]) <= maxDist) {
+                        stickLastDown[dtStick] = 0;
+                        if (stickClickUp[dtStick] != null) { removeCallbacks(stickClickUp[dtStick]); stickClickUp[dtStick].run(); }
+                        stickClickPtr[dtStick] = id;
+                        stickClickDownAt[dtStick] = android.os.SystemClock.uptimeMillis();
+                        if (input) Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 40 + dtStick, stickClickX[dtStick], stickClickY[dtStick], 0);
+                        if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    } else { stickLastDown[dtStick] = now; stickLastX[dtStick] = ex; stickLastY[dtStick] = ey; }
+                }
                 if (fs >= 0) {
                     int s = stick[fs]; floatId[s] = id; floatDx[s] = cx[fs] - PARK * getWidth() - e.getX(i); floatDy[s] = cy[fs] - e.getY(i); floatR[s] = r[fs];   // onto the parked stick
                     waitX[s] = e.getX(i); waitY[s] = e.getY(i); waitT[s] = e.getEventTime();   // sent once it moves or lifts (send)
@@ -1159,6 +1232,7 @@ final class TouchControls extends View {
                     scheduleHide();
                     return true;
                 }
+                for (int s = 0; s < 2; s++) if (stickClickPtr[s] == id) releaseStickClick(s, false);
                 send(act, id, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 scheduleHide();
                 break;
@@ -1167,7 +1241,7 @@ final class TouchControls extends View {
                 dropped.clear(); ownPtr.clear(); Arrays.fill(held, false);
                 toggleId = -1;
                 removeCallbacks(longPress);
-                Arrays.fill(floatId, -1); invalidate();   // a floated stick goes back home, also at zero tilt
+                Arrays.fill(floatId, -1); clearStickClicks(); invalidate();   // a floated stick goes back home, also at zero tilt
                 send(act, 0, 0, 0, 0, 0);
                 break;
             default:
