@@ -1,4 +1,5 @@
 # Tomb Raider: Definitive Edition (`0100092021C80000`)
+<!-- games table row: sdk=19 | engine=Crystal Dynamics' Foundation engine (TAFS v3 / CDRM `.tiger` archives) | comment=Peanuts-only profile -->
 
 Update `1.0.1` (`v65536`), SDK 19. Crystal Dynamics Foundation engine on NVN, with TAFS v3 / DRM v22 / CDRM `.tiger` archives (`Priority0.000.tiger` to `Priority0.004.tiger`) and NROs (`nro/kitt-Switch-shipping.nro`, `nro/kitt_support-Switch-shipping.nro`).
 
