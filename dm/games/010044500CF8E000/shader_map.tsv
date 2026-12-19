@@ -1,0 +1,34 @@
+# kind: evidence  Hellblade: Senua's Sacrifice shaders (ue4) ( in RomFS + main) → control section + code area keys (packer/shader_split.py)
+# column 5 records where each key first appears; no PC shader pairing supplied
+package	index	stage	dm_ctl_sha16	source
+vs_main.bin	0	vertex	391a5ee944e7a4ef	main#RAW@0x48bced0
+ps_main.bin	0	pixel	d583feebff837ce0	main#RAW@0x48bdb40
+ps_main.bin	1	pixel	13eea6473ecc8bcf	main#RAW@0x48be880
+ps_main.bin	2	pixel	f2748642ebd1b422	main#RAW@0x48bf940
+ps_main.bin	3	pixel	2891dbaae217d0e2	main#RAW@0x48c0f90
+ps_main.bin	4	pixel	9f93d41bd17a41fd	main#RAW@0x48c2710
+ps_main.bin	5	pixel	769dc25c1325dd0f	main#RAW@0x48c3f00
+ps_main.bin	6	pixel	ec6e532630d6ca82	main#RAW@0x48c5720
+ps_main.bin	7	pixel	7084c51eeeb2f6f4	main#RAW@0x48c6db0
+ps_main.bin	8	pixel	08b225c35aed65e0	main#RAW@0x48c8570
+ps_main.bin	9	pixel	065966c76a89941e	main#RAW@0x48c9da0
+cs_main.bin	0	compute	ab21ab38e62a6a8c	main#RAW@0x48cd0c0
+cs_main.bin	1	compute	cad5465ba61f9abb	main#RAW@0x48d4ff0
+cs_main.bin	2	compute	72494c32aa09a20c	main#RAW@0x48e0910
+cs_main.bin	3	compute	860bf08b9ab72b76	main#RAW@0x48e8ee0
+cs_main.bin	4	compute	8fbe087047561e45	main#RAW@0x48f3180
+cs_main.bin	5	compute	e208ae68e1fa56be	main#RAW@0x48f9ac0
+cs_main.bin	6	compute	7bdcf0480a246147	main#RAW@0x48fcce0
+cs_main.bin	7	compute	958fd6afa1812321	main#RAW@0x48ff3e0
+vs_main.bin	1	vertex	bf897b2bfa5a6c1c	main#RAW@0x48fffb0
+vs_main.bin	2	vertex	c26e1beaae7a7fb8	main#RAW@0x4900c70
+ps_main.bin	10	pixel	fabefa8f5705226d	main#RAW@0x4901b30
+ps_main.bin	11	pixel	93d9f1f737627a91	main#RAW@0x4902bb0
+ps_main.bin	12	pixel	e13ab19e91c99059	main#RAW@0x4903eb0
+ps_main.bin	13	pixel	3a67b9efcd959203	main#RAW@0x49056c0
+ps_main.bin	14	pixel	ee2c8c2b262bd750	main#RAW@0x4907010
+ps_main.bin	15	pixel	493a88947233bca6	main#RAW@0x49089b0
+ps_main.bin	16	pixel	8116bb83c7c609e2	main#RAW@0x490a280
+ps_main.bin	17	pixel	66901b3a5e0f86b0	main#RAW@0x490bad0
+ps_main.bin	18	pixel	ea97ad4714194652	main#RAW@0x490d450
+ps_main.bin	19	pixel	d0d60f31ed5765ee	main#RAW@0x490ee30
