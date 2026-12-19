@@ -6,7 +6,7 @@ app_category	public.app-category.action-games
 screen_mode	default
 pad_layout	full
 build	v0	1.0.0	main=052fcb358955ed489217313a058d7a29
-build	v65536	1.1.0	main=9B3DDF2FB9100E51FEB11867410606EF
+build	v65536	1.1.0	main=9b3ddf2fb9100e51feb11867410606ef
 package	v65536
 shader_versions	v0 v65536
 modules	main subsdk0 sdk
