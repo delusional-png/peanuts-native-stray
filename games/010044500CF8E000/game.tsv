@@ -6,9 +6,9 @@ app_category	public.app-category.action-games
 screen_mode	default
 pad_layout	full
 build	v0	1.0.0	main=052fcb358955ed489217313a058d7a29
-build	v1	1.1.0	main=9B3DDF2FB9100E51FEB11867410606EF
-package	v1
-shader_versions	v0 v1
+build	v65536	1.1.0	main=9B3DDF2FB9100E51FEB11867410606EF
+package	v65536
+shader_versions	v0 v65536
 modules	main subsdk0 sdk
 romfs_marker	HellbladeGame-Switch.pak
 mem_reserve	0x100000000
