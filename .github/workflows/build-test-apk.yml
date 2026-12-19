@@ -1,3 +1,6 @@
+# Builds one game's test APK from the current layout (app/, packer/, scripts/).
+# The on-device packer stage is made by scripts/ondevice-stage.sh; app/ needs
+# NDK 28.2.13676358, CMake 3.22.1 and SDK 36 (see app/README.md, "Build the APK").
 name: Build Single-Game Test APK
 
 on:
@@ -23,15 +26,23 @@ on:
         default: 'Peanuts Test'
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CI: "1"
+      PYTHONUTF8: "1"
     steps:
       - name: Checkout primary branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Merge optional extra branches
         if: ${{ inputs.extra_branches != '' }}
@@ -49,29 +60,58 @@ jobs:
             git merge --no-edit "origin/$b"
           done
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - name: Install Linux build tools (zsh, ninja)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh ninja-build
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install Python deps
+        run: python3 -m pip install -q fonttools lz4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
       - name: Set up .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
 
-      - name: Install Android SDK & NDK
+      - name: Configure Android SDK and NDK
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
-          echo "sdk.dir=$ANDROID_HOME" > android/app/local.properties
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for cand in "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"; do
+            if [ -x "$cand" ]; then SDKMANAGER="$cand"; break; fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+              "platforms;android-36" \
+              "build-tools;36.0.0" \
+              "cmake;3.22.1" \
+              "ndk;28.2.13676358"
+          fi
+          echo "sdk.dir=$SDK_ROOT" > app/local.properties
 
-      - name: Set up Packer Python 3.14
+      - name: Fetch the game's large tables
+        env:
+          TITLE_ID: ${{ inputs.title_id }}
         run: |
-          curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj -C /usr/local/bin --strip-components=1 bin/micromamba
-          micromamba create -y -p "$HOME/pn-env" -f android/environment.yml
-          "$HOME/pn-env/bin/python" -m pip install -q fonttools
+          TITLE_ID="${TITLE_ID^^}"
+          if [ -f "kits/tables/${TITLE_ID}.tsv" ]; then
+            python3 scripts/tables.py get --only "$TITLE_ID"
+          else
+            echo "no kits/tables/${TITLE_ID}.tsv: nothing to fetch"
+          fi
 
       - name: Restore persistent debug keystore
         env:
@@ -82,29 +122,25 @@ jobs:
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
           fi
 
-      - name: Build on-device packer stage & Test APK
+      - name: Build on-device packer stage
         run: |
-          export PATH="$HOME/pn-env/bin:$PATH"
-          sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+          chmod +x scripts/ondevice-stage.sh packer/android/build.sh
+          zsh scripts/ondevice-stage.sh "$RUNNER_TEMP/ondevice-stage"
 
-          STAGE_WORK="$PWD/peanuts/.build/ondevice-stage"
-          zsh peanuts/scripts/ondevice-stage.sh "$STAGE_WORK"
-          if [ -f "$STAGE_WORK/stage/lib/libpython3.14.so" ]; then
-            STAGE_DIR="$STAGE_WORK/stage"
-          elif [ -f "$STAGE_WORK/lib/libpython3.14.so" ]; then
-            STAGE_DIR="$STAGE_WORK"
-          else
-            chmod +x android/ondevice/build.sh && ./android/ondevice/build.sh "$STAGE_WORK"
-            STAGE_DIR="$STAGE_WORK/stage"
-          fi
-
-          cd android/app
-          ./gradlew apk \
+      - name: Build and sign Test APK
+        env:
+          TITLE_ID: ${{ inputs.title_id }}
+          APP_LABEL: ${{ inputs.app_label }}
+        run: |
+          TITLE_ID="${TITLE_ID^^}"
+          cd app
+          chmod +x gradlew
+          ./gradlew --no-daemon apk \
             -PnxApp=peanuts \
             -PnxAppId=peanutstest \
-            -PnxLabel="${{ inputs.app_label }}" \
-            -PnxGames="${{ inputs.title_id }}" \
-            -PnxPackStage="$STAGE_DIR"
+            -PnxLabel="$APP_LABEL" \
+            -PnxGames="$TITLE_ID" \
+            -PnxPackStage="$RUNNER_TEMP/ondevice-stage/stage"
 
           if [ -f "$HOME/.android/debug.keystore" ]; then
             BT="$ANDROID_HOME/build-tools/36.0.0"
@@ -117,7 +153,8 @@ jobs:
           fi
 
       - name: Upload Test APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Peanuts-Test-${{ inputs.title_id }}
-          path: android/app/out/*.apk
+          path: app/out/*.apk
+          if-no-files-found: error
