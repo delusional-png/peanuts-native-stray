@@ -11,9 +11,9 @@ package	v65536
 shader_versions	v0 v65536
 modules	main subsdk0 sdk
 romfs_marker	HellbladeGame-Switch.pak
-mem_reserve	0x100000000
-mem_alias	0x10000000
-mem_stack	0x10000000
+mem_reserve	0x480000000
+mem_alias	0x410000000
+mem_stack	0x28000000
 app_pool	0xCD500000
 shader_groups	/Content/Paks/=paks /Content/Shaders/=shaders
 shader_note	Hellblade: Senua's Sacrifice shaders (ue4)
