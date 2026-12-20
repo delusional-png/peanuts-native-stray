@@ -82,6 +82,16 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Cache Gradle
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('app/gradle/wrapper/gradle-wrapper.properties', 'app/build.gradle*', 'app/**/build.gradle*') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Configure Android SDK and NDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -133,9 +143,37 @@ jobs:
           APP_LABEL: ${{ inputs.app_label }}
         run: |
           TITLE_ID="${TITLE_ID^^}"
+          INIT_SCRIPT="$RUNNER_TEMP/maven-mirror.init.gradle"
+          cat > "$INIT_SCRIPT" <<'EOF'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def rewriteRepo = { repo ->
+            if (repo instanceof MavenArtifactRepository) {
+              def u = repo.url.toString()
+              if (u.startsWith('https://repo.maven.apache.org/maven2')) {
+                def suffix = u.substring('https://repo.maven.apache.org/maven2'.length()).replaceFirst('^/+', '')
+                def next = mirrorUrl + suffix
+                repo.setUrl(next)
+                println "maven-mirror: ${u} -> ${next}"
+              }
+            }
+          }
+          gradle.beforeSettings { settings ->
+            settings.pluginManagement.repositories.all(rewriteRepo)
+            settings.dependencyResolutionManagement.repositories.all(rewriteRepo)
+          }
+          gradle.settingsEvaluated { settings ->
+            def failOnProjectRepos = settings.dependencyResolutionManagement.repositoriesMode.get().name() == 'FAIL_ON_PROJECT_REPOS'
+            gradle.allprojects { proj ->
+              proj.buildscript.repositories.all(rewriteRepo)
+              if (!failOnProjectRepos) {
+                proj.repositories.all(rewriteRepo)
+              }
+            }
+          }
+          EOF
           cd app
           chmod +x gradlew
-          ./gradlew --no-daemon apk \
+          ./gradlew --no-daemon --init-script "$INIT_SCRIPT" apk \
             -PnxApp=peanuts \
             -PnxAppId=peanutstest \
             -PnxLabel="$APP_LABEL" \
