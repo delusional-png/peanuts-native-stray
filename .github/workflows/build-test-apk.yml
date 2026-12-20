@@ -146,27 +146,34 @@ jobs:
           INIT_SCRIPT="$RUNNER_TEMP/maven-mirror.init.gradle"
           cat > "$INIT_SCRIPT" <<'EOF'
           def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
-          def rewriteRepo = { repo ->
-            if (repo instanceof MavenArtifactRepository) {
-              def u = repo.url.toString()
-              if (u.startsWith('https://repo.maven.apache.org/maven2')) {
-                def suffix = u.substring('https://repo.maven.apache.org/maven2'.length()).replaceFirst('^/+', '')
-                def next = mirrorUrl + suffix
-                repo.setUrl(next)
-                println "maven-mirror: ${u} -> ${next}"
-              }
+          def mirrorName = 'GoogleMavenCentralMirror'
+          def prependMirror = { repos ->
+            if (repos.any { it instanceof MavenArtifactRepository && it.url.toString().startsWith(mirrorUrl) }) {
+              return
             }
-          }
-          gradle.beforeSettings { settings ->
-            settings.pluginManagement.repositories.all(rewriteRepo)
-            settings.dependencyResolutionManagement.repositories.all(rewriteRepo)
+            def mcIdx = repos.findIndexOf {
+              it instanceof MavenArtifactRepository && it.url.toString().startsWith('https://repo.maven.apache.org/maven2')
+            }
+            if (mcIdx < 0) {
+              return
+            }
+            def mirror = repos.maven {
+              name = mirrorName
+              url = mirrorUrl
+            }
+            repos.remove(mirror)
+            repos.add(mcIdx, mirror)
+            println "maven-mirror: inserted ${mirrorUrl} at index ${mcIdx} in ${repos.collect { it.name }}"
           }
           gradle.settingsEvaluated { settings ->
+            prependMirror(settings.pluginManagement.repositories)
+            prependMirror(settings.dependencyResolutionManagement.repositories)
             def failOnProjectRepos = settings.dependencyResolutionManagement.repositoriesMode.get().name() == 'FAIL_ON_PROJECT_REPOS'
-            gradle.allprojects { proj ->
-              proj.buildscript.repositories.all(rewriteRepo)
-              if (!failOnProjectRepos) {
-                proj.repositories.all(rewriteRepo)
+            if (!failOnProjectRepos) {
+              gradle.allprojects { proj ->
+                proj.afterEvaluate {
+                  prependMirror(proj.repositories)
+                }
               }
             }
           }
