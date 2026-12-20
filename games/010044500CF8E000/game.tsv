@@ -17,3 +17,6 @@ mem_stack	0x28000000
 app_pool	0xCD500000
 shader_groups	/Content/Paks/=paks /Content/Shaders/=shaders
 shader_note	Hellblade: Senua's Sacrifice shaders (ue4)
+baseline	3
+option	DM_VK_NO_OCCLUSION	Object flicker fix	Counts every object as visible so characters and meshes do not vanish for a frame. Restart the game to apply.	restart
+recommend	any	pso_async=off option.DM_VK_NO_OCCLUSION=on
