@@ -2360,7 +2360,7 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 ### Bindless storage image descriptor table capped at 65,536 slots (Android)
 
 - **Symptom:** `[RED] vk: texture ID 65588 beyond the table` when a game registers storage images at pool IDs above 65,535.
-- **Cause:** `bindless_init_once()` in `engine/gfx/vk_android/vka_tex.c` capped `g_nimg_slots` at `1u << 16` (65,536) even when the device reported a larger `maxDescriptorSetUpdateAfterBindStorageImages` limit, whereas `g_ntex_slots` is capped at `1u << 20`.
+- **Cause:** `bindless_init_once()` in `engine/gfx/vk_android/vka_tex_desc.c` capped `g_nimg_slots` at `1u << 16` (65,536) even when the device reported a larger `maxDescriptorSetUpdateAfterBindStorageImages` limit, whereas `g_ntex_slots` is capped at `1u << 20`.
 - **Fix:** raise the `g_nimg_slots` cap from `1u << 16` to `1u << 18` (`DM_VK_IMG_SLOTS`) (still clamped to the device's `maxDescriptorSetUpdateAfterBindStorageImages` and `maxPerStageDescriptorUpdateAfterBindStorageImages` limits).
 - **Switch:** `DM_VK_IMG_SLOTS` (read when the device is set up, default 262144 = `1u << 18`, a default gate at epoch 5: a game whose `baseline` is below it keeps 65536). The cap is `1u << 18`, a quarter of the sampled-image table's `1u << 20`, and the device limits still bound it.
 - **Found on:** MLB The Show 26 (`0100AA7024094000`, 1.0.17, SDK 19.3.11; AYN Thor with Turnip T30; profile follows in a separate PR).
