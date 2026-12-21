@@ -66,8 +66,11 @@ void nxhost_motion_sens(float factor);
 #pragma weak peanuts_ovl_block   // engine/peanuts/peanuts_graph.c, in libnxhost: the overlay graph's bars painted by the host every game frame
 void peanuts_ovl_block(int slot, void *px, int w, int h, int stride);   // its prototype
 #pragma weak nxhost_framegen_set
+#pragma weak nxhost_framegen_request
 #pragma weak nxhost_framegen_status
 #pragma weak nxhost_framegen_enabled   // requested state for the running display policy
+#pragma weak nxhost_framegen_backend
+#pragma weak nxhost_framegen_backend_set
 #pragma weak nxhost_picture_place
 #pragma weak nxhost_fps_cap_set
 #pragma weak nxhost_fps_cap_status
@@ -544,7 +547,9 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_overlayState(JNIEnv *env, jcl
 // Frame generation (nxhost_framegen_set / _status): the in-game settings, and the state with its reason as "<state> <reason>" (state 0 off, 1 generating, 2 on and not
 // generating, -1 unavailable; "-2 ..." when this host has no frame generation)
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_frameGenSet(JNIEnv *env, jclass cls, jboolean on, jint mult, jint target, jint flow) {
-    (void)env; (void)cls; if (nxhost_framegen_set) nxhost_framegen_set(on, mult, target, flow);
+    (void)env; (void)cls;
+    if (nxhost_framegen_request) nxhost_framegen_request(on, mult, target, flow);   // live control keeps them (vka_ctl.c)
+    else if (nxhost_framegen_set) nxhost_framegen_set(on, mult, target, flow);
 }
 JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_frameGenStatus(JNIEnv *env, jclass cls) {
     (void)cls; char buf[300], out[320];
@@ -552,6 +557,21 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_frameGenStatus(JNIEnv *env
     int st = nxhost_framegen_status(buf, sizeof buf);
     snprintf(out, sizeof out, "%d %s", st, buf);
     return (*env)->NewStringUTF(env, out);
+}
+
+// The frame generator running ("lsfg", "zerofg"; "" none yet, none could run, or a host without the call), and the in-game panel's choice ("lsfg", "zerofg"), taken at the
+// next game frame (vka_framegen.c)
+JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_frameGenBackend(JNIEnv *env, jclass cls) {
+    (void)cls; const char *b = nxhost_framegen_backend ? nxhost_framegen_backend() : NULL;
+    return (*env)->NewStringUTF(env, b ? b : "");
+}
+JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_frameGenBackendSet(JNIEnv *env, jclass cls, jstring name) {
+    (void)cls;
+    if (!nxhost_framegen_backend_set || !name) return;
+    const char *s = (*env)->GetStringUTFChars(env, name, NULL);
+    if (!s) return;
+    nxhost_framegen_backend_set(s);
+    (*env)->ReleaseStringUTFChars(env, name, s);
 }
 
 // an unavailable requested-FG interface leaves display selection unrestricted.
@@ -781,7 +801,7 @@ void nxhost_drs_set(int min_pct, int max_pct);   // probe.c: Donkey Kong Bananza
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_drsSet(JNIEnv *env, jclass cls, jint lo, jint hi) { (void)env; (void)cls; if (nxhost_drs_set) nxhost_drs_set(lo, hi); }
 // The in-game panel's Upscaler rows (SidePanel, GameUpscaler.shown): whether the running game dispatched a network DM_VK_NDSR can replace; -1 when this host cannot say
 #pragma weak nxhost_ndsr_status
-int nxhost_ndsr_status(void);   // vka_draw.c
+int nxhost_ndsr_status(void);   // vka_ndsr.c
 JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_ndsrStatus(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_ndsr_status ? nxhost_ndsr_status() : -1; }
 // startup shader progress
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_prewarmSkip(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_prewarm_skip) nxhost_prewarm_skip(); }

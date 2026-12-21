@@ -123,6 +123,10 @@ final class Native {
 
     /** "<state> <reason>": state 0 off, 1 generating, 2 on and not generating, -1 unavailable, -2 not in this host. */
     static native String frameGenStatus();
+    /** The frame generator running: "lsfg", "zerofg", or "" (none yet, none could run, or an older host). */
+    static native String frameGenBackend();
+    /** The in-game panel's choice of frame generator ("lsfg", "zerofg"): the host drops the running one at the next game frame and starts this one. */
+    static native void frameGenBackendSet(String name);
     /** requested running FG state, including warm-up: 0 off, 1 enabled, -1 unavailable interface. */
     static native int frameGenEnabled();
 
@@ -197,7 +201,7 @@ final class Native {
     static native boolean graphicsModeSet(int scale, int opmode);
     /** Donkey Kong Bananza's dynamic resolution range while it runs, % of the window (probe.c nxhost_drs_set); 100, 100 = off (the native size) */
     static native void drsSet(int minPct, int maxPct);
-    /** Whether the running game has dispatched a neural upscaler network that the Upscaler can replace (vka_draw.c nxhost_ndsr_status): 1 yes, 0 not yet, -1 this host cannot say */
+    /** Whether the running game has dispatched a neural upscaler network that the Upscaler can replace (vka_ndsr.c nxhost_ndsr_status): 1 yes, 0 not yet, -1 this host cannot say */
     static native int ndsrStatus();
     /** The skipped-work warning (vka_exec.c nxhost_skip_status): "<percent> <causes>" once the replay skipped a large share of the game's draws for causes of the GPU driver, "" before or when it is off; SkipNotice reads it */
     static native String skipStatus();
