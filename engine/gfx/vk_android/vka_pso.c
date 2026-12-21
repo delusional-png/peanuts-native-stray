@@ -3,7 +3,7 @@
 // topology class and the depth convention (SpecId 0 on the last pre-raster stage), with vertex input in the key only on a device without VK_EXT_vertex_input_dynamic_state.
 // Everything else is dynamic (EDS1 / EDS2): viewport and scissor (one of each), cull mode, front face, topology, depth and stencil tests, depth bias, rasterizer discard,
 // primitive restart, blend constants. Pipelines and set layouts live as long as the process; the VkPipelineCache goes to the app's files (DM_TEMP, the game's own temp folder)
-// so the next start builds from it. Layouts follow dmsh_abi_vk.h: set 0 the per-draw records of every stage (push descriptors when they fit), set 1 the pools (vka_tex.c)
+// so the next start builds from it. Layouts follow dmsh_abi_vk.h: set 0 the per-draw records of every stage (push descriptors when they fit), set 1 the pools (vka_tex_desc.c)
 #include "vka.h"
 #include "vk_android.h"   // startup pipeline prewarm
 #include "../../peanuts/peanuts_swhot.h"   // Smoother next start (learning on): the pipelines a game's runs used (sw_*)
@@ -96,7 +96,7 @@ int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out
 }
 static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) {
     lkey k; memset(&k, 0, sizeof k);
-    vka_tex_bindless_ready();   // the layout holds the pool's sets: made first (vka_tex.c)
+    vka_tex_bindless_ready();   // the layout holds the pool's sets: made first (vka_tex_desc.c)
     uint32_t ndesc = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         const vka_shader *s = sh[st];
@@ -134,7 +134,7 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
     VkResult r = vk.vkCreateDescriptorSetLayout(V.dev, &li, NULL, &L->set0);
     free(lb);
     if (!r) {
-        // set 1 the pool (bindless tables), set 2 the pool reads' bitmap when they are reported (vka_tex.c "Texture pool reads")
+        // set 1 the pool (bindless tables), set 2 the pool reads' bitmap when they are reported (vka_tex_desc.c "Texture pool reads")
         VkDescriptorSetLayout sets[3] = {L->set0, vka_bindless_layout(), vka_pfb_layout()};
         VkPushConstantRange pr = {(VkShaderStageFlags)k.pc, 0, VKA_MEMU_PUSH_BYTES};
         VkPipelineLayoutCreateInfo pi = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = !sets[1] ? 1 : sets[2] ? 3 : 2, .pSetLayouts = sets, .pushConstantRangeCount = k.pc ? 1 : 0, .pPushConstantRanges = &pr};
@@ -285,6 +285,7 @@ static int pc_write_atomic(const char *path, const char *tmp, const void *data, 
     FILE *f = data ? fopen(tmp, "wb") : NULL;
     if (f) {
         int ok = fwrite(data, 1, len, f) == len;
+        if (ok && (fflush(f) || fsync(fileno(f)))) ok = 0;   // the data on disk before the rename makes it the cache: a power loss must not leave an empty or torn file
         if (fclose(f)) ok = 0;
         if (ok && !rename(tmp, path)) return 1;
     }
@@ -477,13 +478,13 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
         vka_shader *s = sh[order[i]]; if (!s) continue;
         int fs = order[i] == 1, gl = k->gl_depth && order[i] == last_pre && (s->e->flags & DMSH_VK_F_GL_DEPTH);
         uint32_t fu = 0, fsm = 0; if (fs && k->fs_variant == VKA_FS_RETYPE) fout_masks(s, k, &fu, &fsm);
-        int variant = fs ? k->fs_variant : DMSH_VK_MOD_BASE; // (PR #164)
-        if (fs && variant == DMSH_VK_MOD_UINT_MIXED && k->samples <= 1 && s->key == UINT64_C(0x8094803e3085cb63) &&
-            V.driver_id == VK_DRIVER_ID_MESA_TURNIP && strstr(V.props.deviceName, "Adreno (TM) 740"))
-            variant = VKA_MOD_TERRAIN_NORMAL;
+        int variant = fs ? k->fs_variant : DMSH_VK_MOD_BASE;
+        // the profile's centroid_input on Turnip, single-sample only (where Centroid is the pixel centre, so a driver that interpolates right draws the same)
+        if (fs && variant == DMSH_VK_MOD_UINT_MIXED && k->samples <= 1 && V.driver_id == VK_DRIVER_ID_MESA_TURNIP && vka_shader_centroid_loc(s->key) >= 0)
+            variant = VKA_MOD_CENTROID_INPUT;
         VkShaderModule mod = order[i] == 0 && (k->vin_u | k->vin_s) ? vka_shader_vin_module(s, k->vin_u, k->vin_s) : order[i] == 2 && k->gs_fx ? vka_shader_gs_module(s)
                            : fs && k->fs_variant == VKA_FS_RETYPE ? (fu | fsm ? vka_shader_fout_module(s, fu, fsm) : vka_shader_module(s, DMSH_VK_MOD_BASE))
-                           : vka_shader_module(s, variant); // (PR #164)
+                           : vka_shader_module(s, variant);
         if (!mod && order[i] == 2 && k->gs_fx) mod = vka_shader_module(s, DMSH_VK_MOD_BASE);   // no module with the claim (logged): the shader as it is
         if (mod && order[i] == 2 && sh[1]) {   // the pixel shader's inputs the geometry shader does not write, added (vka_shader_gs_link_module); none: the module above
             VkShaderModule lm = vka_shader_gs_link_module(s, sh[0], sh[1], k->gs_fx && mod == vka_shader_gs_module(s));
@@ -719,8 +720,9 @@ static VkPipeline full_pipeline(pstate *P, vka_shader *const sh[VKA_NSTAGE], con
 enum { L_VI, L_PRE, L_FS, L_FO, L_PREFS, NLIB };
 typedef struct { uint8_t topo; uint32_t vin_static; uint8_t va[sizeof(((vka_gkey *)0)->va)], vb[sizeof(((vka_gkey *)0)->vb)]; } vikey;
 // rp: with classic render passes (DM_VK_CLASSIC_RP) the shader parts are made against the pipeline's render pass (vka_rp_compat), which must be the same for every part
-// of one link; the fragment output's key holds the formats and samples that pick it
-typedef struct { VkShaderModule mod[4]; VkShaderStageFlagBits stage[4]; uint32_t pin[4]; uint8_t gl[4]; VkPipelineLayout layout; VkRenderPass rp; uint8_t depth_clamp, poly_mode, tess, vin_static; } prekey;
+// of one link; the fragment output's key holds the formats and samples that pick it. patch_cp: the tessellation state's patch size (not dynamic state here), else two
+// patch sizes with the same shaders shared one library
+typedef struct { VkShaderModule mod[4]; VkShaderStageFlagBits stage[4]; uint32_t pin[4]; uint8_t gl[4]; VkPipelineLayout layout; VkRenderPass rp; uint8_t depth_clamp, poly_mode, tess, vin_static, patch_cp; } prekey;
 typedef struct { VkShaderModule mod; uint32_t pin, afunc; VkPipelineLayout layout; VkRenderPass rp; uint8_t samples, a2c, vin_static; } fskey;
 typedef struct { uint32_t cfmt[8], dfmt, sfmt; uint8_t ncolor, samples, a2c, logic_en, logic_op, vin_static, att[8][8]; } fokey;
 typedef struct { prekey pre; fskey fs; } prefskey;
@@ -918,6 +920,7 @@ static VkPipeline gpl_link(pstate *P, const vka_gkey *k, int mode) {   // mode
                                           pk.pin[i] = pre[i].pNext ? ((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)pre[i].pNext)->requiredSubgroupSize : 0; }
     VkRenderPass rp = P->ci.renderPass;   // (VK_NULL_HANDLE with dynamic rendering; pstate_fill sets it for classic render passes)
     pk.layout = P->ci.layout; pk.rp = rp; pk.depth_clamp = (uint8_t)P->rs.depthClampEnable; pk.poly_mode = (uint8_t)P->rs.polygonMode; pk.tess = (uint8_t)P->tess; pk.vin_static = (uint8_t)k->vin_static;
+    pk.patch_cp = P->tess ? (uint8_t)P->ts.patchControlPoints : 0;
     fskey fk; memset(&fk, 0, sizeof fk);
     if (fs) { fk.mod = fs->module; fk.afunc = fs->pSpecializationInfo ? P->afunc : 0; fk.pin = fs->pNext ? ((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)fs->pNext)->requiredSubgroupSize : 0; }
     fk.layout = P->ci.layout; fk.rp = rp; fk.samples = (uint8_t)P->ms.rasterizationSamples; fk.a2c = (uint8_t)P->ms.alphaToCoverageEnable; fk.vin_static = (uint8_t)k->vin_static;
@@ -2477,8 +2480,9 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
         pthread_mutex_unlock(&g_mu);
         return g;
     }
-    g = calloc(1, sizeof *g); g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; km_put(&g_gfx, fk, h, g);
-    if (g && prewarm) g->swh = t_sw_h;   // the record it is made from (Smoother next start)
+    g = calloc(1, sizeof *g); if (!g) { pthread_mutex_unlock(&g_mu); return NULL; }   // (out of memory: no pipeline, the draw is skipped)
+    g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; km_put(&g_gfx, fk, h, g);
+    if (prewarm) g->swh = t_sw_h;   // the record it is made from (Smoother next start)
     pthread_mutex_unlock(&g_mu);
     uint64_t t_make = now_ns();
     if (async) {
@@ -2738,7 +2742,6 @@ static void cs_note(vka_shader *cs, uint64_t um, uint64_t sm, uint64_t fm, uint6
 }
 static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, int *made, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask, int frame) {   // fmask / h4mask / h2mask (vka_spv_img_floatize)
     *made = 0;
-    if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(cs->key)) return VK_NULL_HANDLE;
     VkShaderModule csm = umask | smask | fmask ? vka_shader_img_module(cs, umask, smask, fmask, h4mask, h2mask) : vka_shader_cs_module(cs);   // fmask / h4mask / h2mask (vka_spv_img_floatize)
     if (!csm) return VK_NULL_HANDLE;   // (a retyped module that cannot be made: the caller takes the base pipeline)
     ckey k; memset(&k, 0, sizeof k); k.cs = cs; k.layout = lay->layout; k.umask = umask; k.smask = smask; k.fmask = fmask; k.h4mask = h4mask; k.h2mask = h2mask;   // fmask / h4mask / h2mask (vka_spv_img_floatize)
@@ -2759,8 +2762,9 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
         if (g->busy) busy_wait(g);
         VkPipeline p = g->p; pthread_mutex_unlock(&g_mu); return p;
     }
-    g = calloc(1, sizeof *g); g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; km_put(&g_cs, &k, h, g);
-    if (g && prewarm) g->swh = t_sw_h;   // the record it is made from (Smoother next start)
+    g = calloc(1, sizeof *g); if (!g) { pthread_mutex_unlock(&g_mu); return VK_NULL_HANDLE; }   // (out of memory: no pipeline, the dispatch is skipped)
+    g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; km_put(&g_cs, &k, h, g);
+    if (prewarm) g->swh = t_sw_h;   // the record it is made from (Smoother next start)
     pthread_mutex_unlock(&g_mu);
     *made = 1;
     if (async) {
