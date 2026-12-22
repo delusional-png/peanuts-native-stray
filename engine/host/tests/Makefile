@@ -1110,6 +1110,13 @@ peanuts-time: $(B)/t_peanuts_time
 peanuts-host: peanuts-time
 $(B)/t_peanuts_time: t_peanuts_time.c ../hle_time.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_time.c -lpthread
+# t_peanuts_mii: hle_mii.c MiiEdit library applet take-overs (AppendMii, ShowMiiEdit, CreateMii, StartAppletForCharInfoEditing)
+.PHONY: peanuts-mii
+peanuts-mii: $(B)/t_peanuts_mii
+	$(B)/t_peanuts_mii 2> $(B)/t_peanuts_mii.log
+peanuts-host: peanuts-mii
+$(B)/t_peanuts_mii: t_peanuts_mii.c ../hle_mii.c ../hle.h ../dm.h $(GAME_H) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_mii.c -lpthread
 $(B)/t_peanuts_nroarena: t_peanuts_nroarena.c t_pn_force_none.c ../loader.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_nroarena.c t_pn_force_none.c -lpthread -lm
 $(B)/t_peanuts_syncstress: t_peanuts_syncstress.c ../hle_thread.c ../dm.h $(GAME_H) | $(B)

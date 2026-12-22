@@ -232,6 +232,14 @@ int dm_mii_standin(const char *dir) {   // written once per process (the query a
     return ok;
 }
 
-// The Mii editor (MiiEdit library applet): the player closed it without adding a Mii
+// The Mii editor (MiiEdit library applet): the player closed it without adding or editing a Mii.
+// SDK 10.2.0+ added CreateMii / EditMii over StartAppletForCharInfoEditing (0x80-byte AppletOutputForCharInfoEditing: s32 result 0 = ok / 1 = cancel at +0, CharInfo at +4).
 HLE_FORCE_BIG("_ZN2nn3mii9AppendMiiEPi", "MiiEdit applet; cancelled", Result, h_mii_Append, int *index) { DM_APPLET("Mii editor"); (void)index; LOG("mii: AppendMii (the host has no Mii editor: cancelled)"); return MII_RES_CANCELED; }   // big stack (DM_APPLET logs; a game thread's small stack overflowed in AppendMii)
 HLE_FORCE_BIG("_ZN2nn3mii11ShowMiiEditEv", "MiiEdit applet; closed at once", Result, h_mii_Edit, void) { DM_APPLET("Mii editor"); LOG("mii: ShowMiiEdit (the host has no Mii editor)"); return RES_OK; }   // big stack (DM_APPLET logs; a game thread's small stack overflowed in AppendMii)
+HLE_FORCE_BIG("_ZN2nn3mii9CreateMiiEPNS0_8CharInfoE", "MiiEdit applet; cancelled", Result, h_mii_Create, mii_charinfo *out) { DM_APPLET("Mii editor"); (void)out; LOG("mii: CreateMii (the host has no Mii editor: cancelled)"); return MII_RES_CANCELED; }   // big stack (DM_APPLET logs; a game thread's small stack overflowed in AppendMii)
+HLE_FORCE_BIG("_ZN2nn3mii29StartAppletForCharInfoEditingEPNS0_30AppletOutputForCharInfoEditingERKNS0_11AppletInputE", "MiiEdit applet; cancelled", Result, h_mii_StartEdit, void *out, const void *in) {
+    DM_APPLET("Mii editor"); (void)in;
+    if (out) { memset(out, 0, 0x80); uint32_t cancel = 1; memcpy(out, &cancel, 4); }
+    LOG("mii: StartAppletForCharInfoEditing (the host has no Mii editor: cancelled)");
+    return RES_OK;
+}   // big stack (DM_APPLET logs; a game thread's small stack overflowed in AppendMii)
