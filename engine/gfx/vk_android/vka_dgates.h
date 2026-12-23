@@ -10,4 +10,5 @@
     X("DM_VK_BC_ALIAS_LEVELS", 4u, 0) \
     X("DM_VK_CUBE_SHARE", 4u, 0) \
     X("DM_VK_READTEXELS_ALIAS", 4u, 0) \
+    X("DM_VK_TBUF_ALIGN", 4u, 0) \
     X("DM_VK_IMG_SLOTS", 5u, 65536)
