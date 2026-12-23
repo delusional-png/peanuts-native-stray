@@ -88,6 +88,7 @@ public final class MainActivity extends Activity {
         GpuGl.probe(this, () -> { if (!isFinishing() && settingsGame != null) gameSettingsAgain(); });   // the GPU's name and, before any readiness check, the system driver's facts for the recommendations
         Updater.onStart(this);   // the release app: a newer release on GitHub opens the update popup (once per process start: not on a resume or a rotation)
         dev.peanuts.ctl.Ctl.attach(this);   // control commands that waited for this screen run now (they come from dev.peanuts.ctl's own queue, never from this intent)
+        SoakHelper.flushPending(this);
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {

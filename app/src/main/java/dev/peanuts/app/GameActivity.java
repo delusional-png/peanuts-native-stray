@@ -1080,6 +1080,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             log = new File(LogProvider.dir(this), id + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
             pruneLogs(id);
             ExitWatch.log(log);
+            SoakHelper.startRun(this, id, log, GpuDriver.selected(this, id) != null ? GpuDriver.selected(this, id).label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));
             List<String> env = new ArrayList<>(List.of(
                     "DM_ROMFS=" + romfs, "DM_SAVE=" + save, "DM_TEMP=" + temp, "DM_ROOT=" + root, "DM_AOC_DIR=" + aoc,
                     "HOME=" + files, "TMPDIR=" + getCacheDir(), "DM_BUILD_COMMIT=" + BuildConfig.NX_COMMIT,
@@ -1382,6 +1383,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void end() {
+        SoakHelper.finishRun(this);
         ExitWatch.stopped();
         backToFrontend();
         finish();
@@ -1398,6 +1400,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * The game itself is left as it is: onStop has suspended it
      */
     @Override protected void onDestroy() {
+        SoakHelper.finishRun(this);
         dev.peanuts.ui.GameControls.clear(controlsHost);   // no game, no controls on the stats page (unless a newer screen of the game set its own)
         dev.peanuts.ctl.GameLink.unregister(this, peanutsCtl);
         peanutsCtl = null;
