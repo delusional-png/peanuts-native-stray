@@ -213,6 +213,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `plat_android.c` reports `EOPNOTSUPP` from `getxattr` / `removexattr` as `ENODATA` (`PLAT_ENOATTR`): on a filesystem with no attributes, none is present, as `plat.h` promises. Setting one still fails; FUSE `/sdcard` is case-insensitive, so two guest names differing only in case (a `.dm-case-N` alias, which needs the attribute) still cannot be created there (open; no game has needed it).
 - **Found on:** [Donkey Kong Bananza](../../games/040074A01BF12000/README.md) on Android, a new game in the play app (its save had only `config.sav`); the test seed already had the slot folder `0`.
 
+### A picked save folder for a program of a collection (Android)
+
+- **Symptom:** (Android) the game's Folders card shows the picked save folder (`… (picked)`), but the start plays the default one: the log's save line names `files/saves/<application ID>` with `(existing)`. A program of a collection: Super Mario Sunshine (`010049900F546002`) in Super Mario 3D All-Stars (`010049900F546000`).
+- **Cause:** Folders keeps the pick under the game card's title ID (`folder_save_<card ID>`), and a start looked it up under the ID of the save it opens, the application's (a program pack's `pack.tsv` application row), which differs for a program of a collection.
+- **Fix:** `GameActivity.saveDir` asks `SavePick.picked`: the card's pick, else one kept under the application's ID. A game whose card and save share an ID is unchanged.
+- **Check:** `packer/tests/test_android_savepick.py` (`SavePickJvmTest`).
+- **Found on:** Super Mario Sunshine in Super Mario 3D All-Stars on an AYN Odin 3, a test run's empty save folder picked for a smoke route recording.
+
 <!-- commits keep the save folder (#485) -->
 ### Commits keep the Android save folder itself
 
@@ -353,6 +361,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `h_fs_Unmount` now frees non-save mounts (`!save`) regardless of user count once `mount_refs` reaches 0, while preserving single-user save unmount as a no-op; duplicate non-save mounts of the same target increment `mount_refs`, while a different target under an active mount name returns `0x7802` (`ResultMountNameAlreadyExists`). Open image mounts are backed by detached `g_imgs[]` slots with a per-slot lock, atomic refcount, `closing` state, and 16-bit handle generation number so `ReadFile`, `GetFileSize`, and `CloseFile` never contend with `g_path_lock` during Android save copies, unmounted mount slots are freed immediately, and stale or double-closed handles cannot unbalance a reused slot. Freed multi-user save slots with open `g_ftxn` descriptors are also skipped by `mount_ex` until those descriptors close.
 - **Check:** `t_fs` section 10 verifies mounting/unmounting multiple DLC folders and RomFS images under `"aoc"`, 520 repeated mount/unmount cycles, detached image lifetime across `Unmount` + remount, duplicate mounts and `0x7802` conflict, handle generation mismatch after slot reuse, failed soft add-on mount cleanup, concurrent `GetFileSize`/`ReadFile`/`CloseFile` while `g_path_lock` is held, and open save-fd slot protection.
 - **Found on:** Hyrule Warriors: Age of Calamity (1.3.0, `01002B00111A2000`, [peanuts-native#396](https://github.com/igawa6/peanuts-native/issues/396)).
+
+### A mod for a DLC that is not in a folder of the DLC's title ID (Android)
+
+- **Symptom:** a files mod made for a DLC is on, and the DLC's content shows none of it: its models or files are missing in the game. The start's log has the mod's folder in `DM_ROMFS_OVERLAY` and no `DM_AOC_OVERLAY_<index>` line.
+- **Cause:** the importer gives files to an add-on only when their folder is named after the add-on's title ID (`ModStore.addOnIndex`). Any other mod is files of the game, laid over `rom`, which the game does not read the DLC's content from.
+- **Fix:** **Apply files to** under the mod (`dev.peanuts.settings.ModsSection`) names one of the game's add-ons. It is kept as `add_on` in the mod's `mod.json`, and the mod's `romfs` then goes into `DM_AOC_OVERLAY_<index>` in place of `DM_ROMFS_OVERLAY` (`ModStore.enabledRomfsDirs`, `enabledAddOnRomfsDirs`). Without a choice there is no such key and nothing changes. A code mod's files stay the game's.
+- **Check:** the log of the run has `fs mount <name>: add-on content <index> reads <the mod's folder> first`.
+- **Found on:** [Breath of the Wild](../../games/01007EF00011E000/README.md) 1.6.0 with Second Wind, whose DLC files were a mod of their own: set to DLC 1, all of its models loaded on an AYN Thor (Android 13, Turnip T31v2).
 
 ## Input
 
@@ -500,6 +516,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** AYN's key mapping service (com.odin.mapping) takes the first external controller that connects, hides it and sends its input on through a device of its own with AYN's vendor and product ID (2020:0111, USB) and the controller's name; a controller connected after it comes as it is. A set-up was kept per vendor, product and name, so one controller had two. The service sends by letter (a Pro's A as `BTN_SOUTH`, which `Vendor_2020_Product_0111.kl` makes `BUTTON_A`), as the Pro's own key layout does (`BTN_EAST`, `Vendor_057e_Product_2009.kl`, also `BUTTON_A`), but the drawing took Android's names as positions (`BUTTON_A` the bottom button) for a controller under AYN's IDs.
 - **Fix:** A set-up is kept per vendor, product and name (`PadSetup.key`, so a genuine Pro and a clone of the same name do not share one); under AYN's IDs it is kept by the name alone (`PadSetup.sentKey`), and `PadPrefs` keeps a copy there of the set-up the controller has when it comes directly and takes the re-sent copy's when that one changed last, so both ways in find the same set-up. `PadSetup.defaultParts` starts a Nintendo-style drawing (Pro, Joy-Con) under AYN's IDs with its letters in place, as for a Pro that comes directly. Tests: `ControllerPageJvmTest`.
 - **Found on:** an AYN Thor (Android 13), a Switch Pro Controller registered through Android's uinput with its real name and IDs (`getevent`: A, B, X, Y arrive as `BTN_SOUTH`, `BTN_EAST`, `BTN_NORTH`, `BTN_WEST` connected first, as `BTN_EAST`, `BTN_SOUTH`, `BTN_NORTH`, `BTN_WEST` connected second). With a real Bluetooth controller: an Xbox Wireless Controller (045e:0b22, Bluetooth) comes as "Xbox Wireless Controller" under 2020:0111 (`dumpsys input`); only its keyboard and consumer-control devices keep 045e:0b22.
+
+<!-- a controller without a Select button -->
+### A controller whose left menu button Android calls Back had no −
+
+- **Symptom:** (Android) the last step of a controller's set-up (Settings › Controls › Controllers), "Press the left menu button", answers "Peanuts cannot use this button yet. Skip it." to the controller's own button, and in games that button opens the game menu instead of being − ([GitHub issue #2983](https://github.com/igawa6/peanuts-native/issues/2983)).
+- **Cause:** Android's key layout for such a controller gives that button `KEYCODE_BACK` and gives none `KEYCODE_BUTTON_SELECT`. The host takes `BUTTON_SELECT` as − and leaves `BACK` to the launcher (`PadMap`, `input_map.c`), which reads a controller's Back as the in-game menus' button: that was made for the AYN Thor, whose controls have both a Select and a Back.
+- **Fix:** `BackAsMinus` reads the Back of a controller without a Select button (`InputDevice.hasKeys`) as Select, for every game and in the set-up, **Test every button** and the **Buttons** list. The player's own button map then applies to it as to any Select. Back stays Back while an in-game menu, the amiibo card, the pause screen, a preparation or the controller applet has it, on the rest of the Controllers page, and on every controller that has a Select button. Home, or − and + held, opens the menus on such a controller. A Back that Android sends to the companion's own window on a second screen with only the keyboard's source still opens the menu (`ScreenKeys`). Test: `tests/test_back_as_minus.py`.
+- **Found on:** a Logitech F310 (its switch on XInput) on a Xiaomi POCO F6 Pro with Android 15, as its owner reports it. Not yet run on a device with the fix.
 
 <!-- a controller AYN's mapping service sends on has no rumble -->
 ### A controller sent on by AYN's mapping service did not rumble
