@@ -45,6 +45,9 @@ cut	9c73fb73f529fedc9ffefa28246711cc	0x37c44c	09fca752	097ca052	AddressRegionMan
 # nodes, the area then registered as occupied at +0x145c68)
 cut	e01950c58e17b080c90494784ea1dd29	0x145bfc	08fca752	087ca052	AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000
 cut	e01950c58e17b080c90494784ea1dd29	0x145c68	09fca752	097ca052	AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000
+# DRAGON QUEST MONSTERS: The Withered World 1.0.1 (v65536) sdk (SDK 21.4.4 built for the Switch 1, Unreal Engine 5.6.1): the same node area cut.
+cut	148394139d9d26ca8afd5c9ba5d30601	0x14fbf0	08fca752	087ca052	AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000
+cut	148394139d9d26ca8afd5c9ba5d30601	0x14fc5c	09fca752	097ca052	AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000
 
 # How general each patch is and could be (packer/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
@@ -53,3 +56,4 @@ binding	what=rows the rules would add the alignment cuts to (2d369d99, 12f16103,
 # PEANUTS: Engage's SDK has been checked against both SDK-wide rules.
 binding	what=rows of builds not on the game drive (9c73fb73, e01950c5)	now=build	goal=sdk	purpose=address space	why=likely what the rules give (each names one of their implementations)	blocked=no copy on the drive to compare
 binding	what=VammManager node area and alignment, SDK 4.4.0 (9de92bad)	now=build	goal=sdk	purpose=address space	why=an older implementation no rule covers (its large regions aligned to 32 MB, not the rules' 2 MB); a rule once a second game ships it	blocked=one game ships it
+binding	what=node area rows of SDK 21.4.4 built for the Switch 1 (14839413)	now=build	goal=sdk	purpose=address space	why=the SDK-wide rule's fingerprints do not match its constructor (the 276-byte shape, other callees); a fingerprint in MATCH_CUTS would cover it, but as code in sdk_patches.py it moves every game's rewrite key	kept=a row moves only the keys of the games that ship the build	checked=the original words at both offsets in DRAGON QUEST MONSTERS: The Withered World 1.0.1's sdk, 2026-12-08
