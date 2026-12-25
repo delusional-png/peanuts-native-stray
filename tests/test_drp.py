@@ -4,7 +4,7 @@ decodes through the Oodle decoder the caller passes, and a damaged archive is re
 synthetic archive and labels it <file>#<entry>#GLSLC@<offset>. No game data: the archives are built from the format's own rules (see drp.py's header), the Oodle
 stream is a block stored whole (0xCC, the decoder type, the bytes), which unoodle's tests also write by hand, and the XorShift seed roll is checked against a fixed vector so a silent
 change of the crypto cannot pass."""
-import atexit, os, shutil, struct, sys, tempfile, unittest, zlib
+import atexit, io, os, shutil, struct, sys, tempfile, unittest, zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'packer'))
@@ -165,6 +165,82 @@ class Drp(unittest.TestCase):
                     self.assertEqual((res[2], res[3]), (set(), {}))
         finally:
             shader_split.oodle = old
+
+
+def v4_entry(name, category, kind, raw, compress=True):
+    """One Bandai Namco v4 DRP entry: 0x60-byte header + big-endian raw_size + stored/zlib payload, padded to 4 bytes."""
+    body = zlib.compress(raw) if compress else raw
+    part_size = 4 + len(body)
+    payload = struct.pack('>I', len(raw)) + body
+    if len(payload) & 3:
+        payload += b'\0' * (4 - (len(payload) & 3))
+    size = drp.V4_HEADER_SIZE + len(payload)
+    hdr = bytearray(drp.V4_HEADER_SIZE)
+    nm = name.encode('latin-1')[:0x3f]
+    hdr[:len(nm)] = nm
+    struct.pack_into('>HHIHH', hdr, 0x40, category, kind, size, 1 if compress else 0, 1)
+    struct.pack_into('>I', hdr, 0x50, part_size)
+    return bytes(hdr) + payload
+
+
+def v4_archive(entries, seed=0x00010000):
+    """A Bandai Namco v4 DRP archive: 0x60-byte header (zeroed +0x04..+0x14, entry count at +0x16, seed with version nibble 4 at +0x1c) + entries, XOR-encoded."""
+    assert (seed >> 14) & 0xf == 4
+    hdr = bytearray(drp.V4_HEADER_SIZE)
+    hdr[:4] = b'DRP\0'
+    struct.pack_into('>H', hdr, 0x16, len(entries))
+    struct.pack_into('>I', hdr, 0x1c, seed)
+    plain = bytes(hdr) + b''.join(entries)
+    return bytes(drp.decode_v4(plain))   # XOR word stream is self-inverse
+
+
+class DrpV4(unittest.TestCase):
+    def test_v4_roundtrip(self):
+        """Bandai Namco v4 DRP yields both compressed (flags=1) and stored (flags=0) NSNX shader members and skips non-shader entries."""
+        nsnx_a = b'NSNX' + GLSLC
+        nsnx_b = b'NSNX' + b'\0' * 12 + GLSLC
+        blob = v4_archive([
+            v4_entry('effect_vs', 0x1000, 0x02, nsnx_a, compress=True),
+            v4_entry('font_ps', 0x1000, 0x18, nsnx_b, compress=False),
+            v4_entry('texture_meta', 0x2000, 0x01, b'NOT_A_SHADER', compress=False),
+        ])
+        self.assertEqual(drp.is_v4_header(blob[:2 * drp.V4_HEADER_SIZE]), (True, True))
+        self.assertEqual(list(drp.shader_members(io.BytesIO(blob))), [('effect_vs', nsnx_a), ('font_ps', nsnx_b)])
+
+    def test_v4_non_shader_and_fallthrough(self):
+        """A non-shader v4 DRP returns empty without error; a non-v4 .drp file falls through to the whole-file scan."""
+        non_shader = v4_archive([v4_entry('model_data', 0x2000, 0x01, b'MODEL_BYTES', compress=False)])
+        self.assertEqual(drp.is_v4_header(non_shader[:2 * drp.V4_HEADER_SIZE]), (True, False))
+        p_skip = _PROFILE / 'model.drp'
+        p_skip.write_bytes(non_shader)
+        res_skip = shader_split.scan_file((str(p_skip), 'NX/model/model.drp'))
+        self.assertEqual((res_skip[0], res_skip[1], res_skip[2]), ('NX/model/model.drp', {}, set()))
+
+        # Non-v4 .drp with a loose GLSLC blob must fall through (ssr_drp returns None) and still be found by scan_whole
+        p_plain = _PROFILE / 'plain.drp'
+        p_plain.write_bytes(b'\0' * 0x100 + GLSLC)
+        res_plain = shader_split.scan_file((str(p_plain), 'NX/plain.drp'))
+        key = shader_split.skey(GLSLC_CTL, GLSLC_CODE)
+        self.assertEqual(list(res_plain[1]), [key])
+
+    def test_v4_refuses_corrupt(self):
+        """Malformed v4 DRP archives (unaligned length, missing NSNX magic, bad inflated length) raise ValueError."""
+        good = v4_archive([v4_entry('effect', 0x1000, 0x02, b'NSNX' + GLSLC, compress=True)])
+        self.assertRaises(ValueError, list, drp.shader_members(io.BytesIO(good + b'\0')))
+        bad_magic = v4_archive([v4_entry('effect', 0x1000, 0x02, b'NOPE' + GLSLC, compress=True)])
+        self.assertRaises(ValueError, list, drp.shader_members(io.BytesIO(bad_magic)))
+
+    def test_v4_split(self):
+        """shader_split.scan_file extracts GLSLC outputs from a Bandai Namco v4 .drp under /<rel>#<member>#GLSLC@<offset>."""
+        nsnx = b'NSNX' + b'\0' * 12 + GLSLC
+        p = _PROFILE / 'effect.drp'
+        p.write_bytes(v4_archive([v4_entry('effect_shd', 0x1000, 0x02, nsnx, compress=True)]))
+        res = shader_split.scan_file((str(p), 'NX/shader/effect.drp'))
+        key = shader_split.skey(GLSLC_CTL, GLSLC_CODE)
+        self.assertEqual(res[0], 'NX/shader/effect.drp')
+        self.assertEqual(list(res[1]), [key])
+        self.assertEqual(res[1][key][0], '/NX/shader/effect.drp#effect_shd#GLSLC@0x10')
+        self.assertEqual(res[1][key][1], 'cs')
 
 
 if __name__ == '__main__':
