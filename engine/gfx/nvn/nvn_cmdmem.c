@@ -201,6 +201,12 @@ static int cmd_cb_call(cmd_t *o, uint32_t need) {   // 1: the callback called a 
 }
 // Get space for one record and keep `keep` bytes after it (OP_RESERVE, 0 for the END); if not enough, call back into the game per the NVN convention to add command memory
 uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
+    if (o->pending_tex_pool || o->pending_samp_pool) {
+        const void *tp = o->pending_tex_pool, *sp = o->pending_samp_pool;
+        o->pending_tex_pool = o->pending_samp_pool = NULL;
+        if (tp) { uint8_t *q = cmd_alloc(o, 16); put_hdr(q, OP_SET_TEX_POOL, 16); ((p_set_pool *)(q + 8))->pool = (const dpool_t *)tp; }
+        if (sp) { uint8_t *q = cmd_alloc(o, 16); put_hdr(q, OP_SET_SAMP_POOL, 16); ((p_set_pool *)(q + 8))->pool = (const dpool_t *)sp; }
+    }
     size = (size + 7) & ~7u;
     for (int tries = 0, declined = 0; !o->cur || o->cur + size + keep > o->end; tries++) {
         // The game's callback cannot supply enough (newer-SDK games hand out small chunks sized for real-device commands, or disable the callback and manage memory themselves): continue recording in a host segment instead of aborting
@@ -226,6 +232,7 @@ uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
 NVN(nvnCommandBufferBeginRecording, void, NVNcommandBuffer *c) {
     cmd_t *o = CB(c);
     if (o->recording) LOG("[RED] BeginRecording re-entered");
+    o->pending_tex_pool = o->pending_samp_pool = NULL;
     o->recording = 2;   // 2: recording, no command yet (cmd_alloc sets begin)
 }
 NVN(nvnCommandBufferEndRecording, NVNcommandHandle, NVNcommandBuffer *c) {
