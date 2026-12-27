@@ -119,6 +119,21 @@ class Ue3CacheTests(unittest.TestCase):
         self.assertTrue(shader_split.same_shader((k1, c1), (k2, c1)))
         self.assertEqual(shader_split.skey(k1, c1), shader_split.hashlib.sha256(k1[:0x7d0] + bytes(0x18) + k1[0x7e8:] + c1).hexdigest()[:16])
 
+    def test_lz4_nvn_records_and_direct(self):
+        import lz4.block
+        from formats import ssr_ue3
+        (vc, vk), (pc, pk) = shader(11, 0x100), shader(22, 0x180)
+        vc = vc[:0x30] + struct.pack('<I', 1 << 10) + vc[0x34:]
+        vk = vk[:0x20] + struct.pack('<I', len(vk)) + vk[0x24:]
+        pk = pk[:0x20] + struct.pack('<I', len(pk)) + pk[0x24:]
+        z1 = lz4.block.compress(vc + vk, store_size=False)
+        z2 = lz4.block.compress(pc + pk, store_size=False)
+        d = b'BMSG' + bytes(16) + z1 + bytes(12) + z2
+        got = ssr_ue3._extract_lz4_nvn(shader_split, d, '/GlobalShaderCache-Switch.bin')
+        self.assertEqual([(st, ctl, code) for _, st, ctl, code in got], [('vs', vk, vc), ('ps', pk, pc)])
+        offs = [int(shader_split.DIRECT_FORMS.search(w).group(6), 16) for w, *_ in got]
+        self.assertEqual(ssr_ue3._extract_lz4_nvn_direct(shader_split, d, '/GlobalShaderCache-Switch.bin', offs), got)
+
 
 if __name__ == '__main__':
     unittest.main()
