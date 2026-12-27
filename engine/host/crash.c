@@ -278,6 +278,14 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
                 for (int i = 0; i < 80; i++) fprintf(stderr, "%s%08x", i % 8 ? " " : "\n[dm]   ", ins[i]);
                 fputc('\n', stderr);
             }
+            if ((lr - (uint64_t)(uintptr_t)lm->base) == 0xf3a574ull) {
+                uint32_t init_ins[192]; uint64_t ibase = (uint64_t)(uintptr_t)lm->base + 0xf3ae80ull;
+                if (!plat_mem_read(ibase, init_ins, sizeof init_ins)) {
+                    fprintf(stderr, "[dm] code around init (main+0xf3ae80):");
+                    for (int i = 0; i < 192; i++) fprintf(stderr, "%s%08x", i % 8 ? " " : "\n[dm]   ", init_ins[i]);
+                    fputc('\n', stderr);
+                }
+            }
         }
     }
     // Both read the stack through the kernel, a word at a time: a stack overflow's sp lies at the end of its mapping, and a fault here would end the report before the thread dump
