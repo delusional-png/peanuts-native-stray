@@ -153,4 +153,31 @@ static inline vktb_static *vktb_static_get(vktb_stable *t, uint64_t addr, uint64
     *fresh = vktb_static_start(e, addr, n, sub); t->n++;
     return e;
 }
+
+// 1D buffer ↔ buffer-texture copy wrapped across the 2D row image (vka_tex.c img_create_: rows of up to 16384 elements; vka_exec.c copy_bt).
+// Splits [xoff, xoff + count) into up to 3 rectangles: an optional partial head row, optional middle full rows, and an optional partial tail row.
+// Clamps to row_w * img_h so a Vulkan copy never exceeds the 2D image extent. Returns the number of rectangles (0..3).
+typedef struct { uint32_t x, y, w, h; uint64_t byte_off; } vktb_copy_rect;
+static inline int vka_tbuf_copy_rects(uint32_t row_w, uint32_t img_h, uint32_t bpb, int32_t xoff, int32_t count, vktb_copy_rect out[3]) {
+    if (!row_w || !img_h || !bpb || xoff < 0 || count <= 0) return 0;
+    uint64_t lim = (uint64_t)row_w * img_h, x = (uint64_t)xoff, rem = (uint64_t)count;
+    if (x >= lim) return 0;
+    if (x + rem > lim) rem = lim - x;
+    int n = 0; uint64_t bo = 0;
+    uint32_t col = (uint32_t)(x % row_w);
+    if (col) {
+        uint32_t rw = row_w - col;
+        if (rw > rem) rw = (uint32_t)rem;
+        out[n++] = (vktb_copy_rect){col, (uint32_t)(x / row_w), rw, 1, bo};
+        bo += (uint64_t)rw * bpb; x += rw; rem -= rw;
+    }
+    if (rem >= row_w) {
+        uint32_t rh = (uint32_t)(rem / row_w);
+        uint64_t cnt = (uint64_t)rh * row_w;
+        out[n++] = (vktb_copy_rect){0, (uint32_t)(x / row_w), row_w, rh, bo};
+        bo += cnt * bpb; x += cnt; rem -= cnt;
+    }
+    if (rem > 0) out[n++] = (vktb_copy_rect){0, (uint32_t)(x / row_w), (uint32_t)rem, 1, bo};
+    return n;
+}
 #endif

@@ -144,6 +144,24 @@ int main(void) {
       CHECK(!vka_tbuf_img_choice(1, 1, 1, 1, pending(LL, LN), 1, 1), "done: the row image, uploaded again from the stored bytes");
       nw = 0; mark(LL, LN, vka_tbuf_sb_tb(LN, 0));
       CHECK(!vka_tbuf_img_choice(1, 1, 1, 1, pending(LL, LN), 1, 1), "DM_VK_SB_GW=0: the row image, as before"); }
+    // Buffer texture 1D -> 2D row-wrapped copy splitting (vka_tbuf_copy_rects; Outlast 2's 65536-element R8UI light index list as 16384x4)
+    { vktb_copy_rect r[3]; int nr;
+      nr = vka_tbuf_copy_rects(16384, 4, 1, 0, 65536, r);
+      CHECK(nr == 1 && r[0].x == 0 && r[0].y == 0 && r[0].w == 16384 && r[0].h == 4 && r[0].byte_off == 0, "65536 R8UI elems -> 1 full 16384x4 rect");
+      nr = vka_tbuf_copy_rects(16384, 4, 1, 0, 20000, r);
+      CHECK(nr == 2 && r[0].x == 0 && r[0].y == 0 && r[0].w == 16384 && r[0].h == 1 && r[0].byte_off == 0 &&
+            r[1].x == 0 && r[1].y == 1 && r[1].w == 3616 && r[1].h == 1 && r[1].byte_off == 16384, "20000 elems from 0 -> 1 full row + 1 tail row");
+      nr = vka_tbuf_copy_rects(16384, 4, 1, 10000, 30000, r);
+      CHECK(nr == 3 && r[0].x == 10000 && r[0].y == 0 && r[0].w == 6384 && r[0].h == 1 && r[0].byte_off == 0 &&
+            r[1].x == 0 && r[1].y == 1 && r[1].w == 16384 && r[1].h == 1 && r[1].byte_off == 6384 &&
+            r[2].x == 0 && r[2].y == 2 && r[2].w == 7232 && r[2].h == 1 && r[2].byte_off == 22768, "mid-row copy crossing 3 rows");
+      nr = vka_tbuf_copy_rects(16384, 1, 16, 0, 16384, r);
+      CHECK(nr == 1 && r[0].x == 0 && r[0].y == 0 && r[0].w == 16384 && r[0].h == 1 && r[0].byte_off == 0, "single-row 16384x1 RGBA32F");
+      nr = vka_tbuf_copy_rects(16384, 4, 1, 10000, 500, r);
+      CHECK(nr == 1 && r[0].x == 10000 && r[0].y == 0 && r[0].w == 500 && r[0].h == 1 && r[0].byte_off == 0, "sub-row slice inside one row");
+      nr = vka_tbuf_copy_rects(16384, 4, 1, 60000, 10000, r);
+      CHECK(nr == 1 && r[0].x == 10848 && r[0].y == 3 && r[0].w == 5536 && r[0].h == 1 && r[0].byte_off == 0, "clamped to image capacity");
+      CHECK(vka_tbuf_copy_rects(16384, 4, 1, 65536, 10, r) == 0 && vka_tbuf_copy_rects(16384, 4, 1, -1, 10, r) == 0 && vka_tbuf_copy_rects(16384, 4, 1, 0, 0, r) == 0, "out-of-range / empty"); }
     if (fails) { printf("t_android_tbuf: %d FAILED\n", fails); return 1; }
     printf("t_android_tbuf: ok (%d choices; the pending writes; the image of a buffer texture and a draw's answers; the copy kept for a submission)\n", n);
     return 0;
