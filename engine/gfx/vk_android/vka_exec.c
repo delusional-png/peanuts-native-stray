@@ -19,6 +19,7 @@
 #include "vka_skipwarn.h"
 #include "vka_warmnote.h"
 #include "vka_rcgpu.h"   // DM_VK_RC_GPU
+#include "vka_tbuf.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1257,6 +1258,47 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     VkBuffer b; VkDeviceSize o;
     if (!vka_gpu_addr(c->src, span, &b, &o)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }   // resolve virtual pool buffers
     vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
+    // Buffer textures (NVN_TEXTURE_TARGET_BUFFER) are 2D row-wrapped images of im->w elements (up to 16384: vka_tex.c img_create_); a 1D copy into/from them must wrap across rows
+    if (c->tex->d.target == NVN_TEXTURE_TARGET_BUFFER) {
+        vktb_copy_rect tr[3]; int nt = vka_tbuf_copy_rects(im->w, im->h, f->bpb, c->r.xoffset, c->r.width, tr);
+        if (!nt) return;
+        int need_split_bounce = 0;
+        for (int k = 0; k < nt; k++) if ((o + tr[k].byte_off) % al != 0) need_split_bounce = 1;
+        if (need_split_bounce) {
+            if (to_tex) {
+                for (int k = 0; k < nt; k++) {
+                    size_t rb = (size_t)tr[k].w * tr[k].h * f->bpb;
+                    vka_span rs = {0}; if (!vka_scratch(rb, al * 16, &rs)) return;
+                    VkBufferCopy bc = {o + tr[k].byte_off, rs.off, rb};
+                    vk.vkCmdCopyBuffer(g_cb, b, rs.buf, 1, &bc);
+                    vka_barrier(g_cb);
+                    VkBufferImageCopy r1 = {rs.off, tr[k].w, tr[k].h, {asp, 0, 0, 1}, {(int32_t)tr[k].x, (int32_t)tr[k].y, 0}, {tr[k].w, tr[k].h, 1}};
+                    vk.vkCmdCopyBufferToImage(g_cb, rs.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r1);
+                }
+                vka_img_written(im);
+            } else {
+                vka_tex_gw_opaque(c->src, span);
+                for (int k = 0; k < nt; k++) {
+                    size_t rb = (size_t)tr[k].w * tr[k].h * f->bpb;
+                    vka_span rs = {0}; if (!vka_scratch(rb, al * 16, &rs)) return;
+                    VkBufferImageCopy r1 = {rs.off, tr[k].w, tr[k].h, {asp, 0, 0, 1}, {(int32_t)tr[k].x, (int32_t)tr[k].y, 0}, {tr[k].w, tr[k].h, 1}};
+                    vk.vkCmdCopyImageToBuffer(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, rs.buf, 1, &r1);
+                    vka_barrier(g_cb);
+                    VkBufferCopy bc = {rs.off, o + tr[k].byte_off, rb};
+                    vk.vkCmdCopyBuffer(g_cb, rs.buf, b, 1, &bc);
+                }
+            }
+        } else {
+            VkBufferImageCopy rg[3];
+            for (int k = 0; k < nt; k++)
+                rg[k] = (VkBufferImageCopy){o + tr[k].byte_off, tr[k].w, tr[k].h, {asp, 0, 0, 1}, {(int32_t)tr[k].x, (int32_t)tr[k].y, 0}, {tr[k].w, tr[k].h, 1}};
+            if (to_tex) { vk.vkCmdCopyBufferToImage(g_cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)nt, rg); vka_img_written(im); }
+            else { vka_tex_gw_opaque(c->src, span); vk.vkCmdCopyImageToBuffer(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, (uint32_t)nt, rg); }
+        }
+        g_stat_ops++;
+        vka_barrier(g_cb);
+        return;
+    }
     int bounce = o % al != 0 || (img % row) != 0;   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
     if (bounce) {
         size_t wb = (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
