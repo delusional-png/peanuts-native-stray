@@ -244,8 +244,18 @@ NVN(nvnCommandBufferDispatchComputeIndirect, void, NVNcommandBuffer *c, NVNbuffe
     *REC(c, OP_DISPATCH, p_dispatch) = (p_dispatch){0, 0, 0, (uint64_t)__builtin_return_address(0), ind};
 }
 NVN(nvnCommandBufferBarrier, void, NVNcommandBuffer *c, int bits) { *(int32_t *)rec(c, OP_BARRIER, 8) = bits; }
-NVN(nvnCommandBufferSetTexturePool, void, NVNcommandBuffer *c, const NVNtexturePool *p) { { static int n; if (g_log && n++ < 8) { uint64_t ra = (uint64_t)__builtin_return_address(0); module_t *m = module_of((void *)ra); LOG("[nvn] SetTexturePool %p pool=%p from %s+%#llx", (void *)c, (const void *)p, m ? m->name : "?", m ? (unsigned long long)(ra - (uint64_t)m->base) : (unsigned long long)ra); } } REC(c, OP_SET_TEX_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->tex_base = dpool_base(&g_tpt, p); }
-NVN(nvnCommandBufferSetSamplerPool, void, NVNcommandBuffer *c, const NVNsamplerPool *p) { { static int n; if (g_log && n++ < 8) { uint64_t ra = (uint64_t)__builtin_return_address(0); module_t *m = module_of((void *)ra); LOG("[nvn] SetSamplerPool %p pool=%p from %s+%#llx", (void *)c, (const void *)p, m ? m->name : "?", m ? (unsigned long long)(ra - (uint64_t)m->base) : (unsigned long long)ra); } } REC(c, OP_SET_SAMP_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->samp_base = dpool_base(&g_spt, p); }
+// Real NVN records SetTexturePool / SetSamplerPool as control-memory tokens, not command-memory words: a game that adds control memory and binds its pools before adding command memory (Outlast 2)
+// must not trigger OUT_OF_COMMAND_MEMORY here. Defer them on cmd_t until the first command-memory allocation (nvn_cmdmem.c cmd_alloc_keep).
+NVN(nvnCommandBufferSetTexturePool, void, NVNcommandBuffer *c, const NVNtexturePool *p) {
+    cmd_t *o = CB(c); o->tex_base = dpool_base(&g_tpt, p);
+    if (!o->cur) { o->pending_tex_pool = p; return; }
+    REC(c, OP_SET_TEX_POOL, p_set_pool)->pool = (const dpool_t *)p;
+}
+NVN(nvnCommandBufferSetSamplerPool, void, NVNcommandBuffer *c, const NVNsamplerPool *p) {
+    cmd_t *o = CB(c); o->samp_base = dpool_base(&g_spt, p);
+    if (!o->cur) { o->pending_samp_pool = p; return; }
+    REC(c, OP_SET_SAMP_POOL, p_set_pool)->pool = (const dpool_t *)p;
+}
 
 // the bytes a buffer ↔ texture copy reads or writes in its buffer, as the replay computes them (vka_exec.c copy_bt): rows SetCopyRowStride apart (tightly packed
 // without it), layers or slices SetCopyImageStride apart. The copy used to name its address with no length, which a shader-code pool reads as the rest of the pool:

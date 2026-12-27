@@ -11,15 +11,10 @@ __attribute__((weak)) int dm_ue_malloc_ue4_20(void) { return 0; }   // hle_uemal
 // replay jumped to 0x1000000003 (that CALL record's header) after 8 to 30 minutes of play
 
 NVN(nvnCommandBufferInitialize, NVNboolean, NVNcommandBuffer *c, NVNdevice *d) {
-    memset(c, 0, sizeof(cmd_t)); CB(c)->magic = MAGIC('C', 'M', 'D', 'B'); CB(c)->dev = d;
-    { static int n; if (g_log && n++ < 16) { uint64_t ra = (uint64_t)__builtin_return_address(0); module_t *m = module_of((void *)ra); LOG("[nvn] CommandBufferInitialize %p dev=%p from %s+%#llx", (void *)c, (void *)d, m ? m->name : "?", m ? (unsigned long long)(ra - (uint64_t)m->base) : (unsigned long long)ra); } }
-    return 1;
+    memset(c, 0, sizeof(cmd_t)); CB(c)->magic = MAGIC('C', 'M', 'D', 'B'); CB(c)->dev = d; return 1;
 }
 NVN(nvnCommandBufferFinalize, void, NVNcommandBuffer *c) { CB(c)->magic = 0; }
-NVN(nvnCommandBufferSetMemoryCallback, void, NVNcommandBuffer *c, PFNNVNCOMMANDBUFFERMEMORYCALLBACKPROC cb) {
-    CB(c)->cb = cb;
-    { static int n; if (g_log && n++ < 16) { uint64_t ra = (uint64_t)__builtin_return_address(0); module_t *m = module_of((void *)ra); module_t *cm = module_of((void *)(uintptr_t)cb); LOG("[nvn] CommandBufferSetMemoryCallback %p cb=%s+%#llx from %s+%#llx", (void *)c, cm ? cm->name : "?", cm ? (unsigned long long)((uintptr_t)cb - (uintptr_t)cm->base) : (unsigned long long)(uintptr_t)cb, m ? m->name : "?", m ? (unsigned long long)(ra - (uint64_t)m->base) : (unsigned long long)ra); } }
-}
+NVN(nvnCommandBufferSetMemoryCallback, void, NVNcommandBuffer *c, PFNNVNCOMMANDBUFFERMEMORYCALLBACKPROC cb) { CB(c)->cb = cb; }
 NVN(nvnCommandBufferSetMemoryCallbackData, void, NVNcommandBuffer *c, void *d) { CB(c)->cb_data = d; }
 static uint8_t *align8(uint8_t *p) { return (uint8_t *)(((uintptr_t)p + 7) & ~(uintptr_t)7); }
 // Diagnostic DM_NVN_CMDSTAT=1: every 300 frames log one line of command recording usage -- how many bytes / records were recorded per frame, how large a command memory segment the game gives each time, how many out-of-memory callbacks per frame, how many host-supplied segments,
@@ -206,6 +201,12 @@ static int cmd_cb_call(cmd_t *o, uint32_t need) {   // 1: the callback called a 
 }
 // Get space for one record and keep `keep` bytes after it (OP_RESERVE, 0 for the END); if not enough, call back into the game per the NVN convention to add command memory
 uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
+    if (o->pending_tex_pool || o->pending_samp_pool) {
+        const void *tp = o->pending_tex_pool, *sp = o->pending_samp_pool;
+        o->pending_tex_pool = o->pending_samp_pool = NULL;
+        if (tp) { uint8_t *q = cmd_alloc(o, 16); put_hdr(q, OP_SET_TEX_POOL, 16); ((p_set_pool *)(q + 8))->pool = (const dpool_t *)tp; }
+        if (sp) { uint8_t *q = cmd_alloc(o, 16); put_hdr(q, OP_SET_SAMP_POOL, 16); ((p_set_pool *)(q + 8))->pool = (const dpool_t *)sp; }
+    }
     size = (size + 7) & ~7u;
     for (int tries = 0, declined = 0; !o->cur || o->cur + size + keep > o->end; tries++) {
         // The game's callback cannot supply enough (newer-SDK games hand out small chunks sized for real-device commands, or disable the callback and manage memory themselves): continue recording in a host segment instead of aborting
@@ -231,7 +232,7 @@ uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
 NVN(nvnCommandBufferBeginRecording, void, NVNcommandBuffer *c) {
     cmd_t *o = CB(c);
     if (o->recording) LOG("[RED] BeginRecording re-entered");
-    { static int n; if (g_log && n++ < 16) { uint64_t ra = (uint64_t)__builtin_return_address(0); module_t *m = module_of((void *)ra); LOG("[nvn] BeginRecording %p cur=%p end=%p from %s+%#llx", (void *)c, (void *)o->cur, (void *)o->end, m ? m->name : "?", m ? (unsigned long long)(ra - (uint64_t)m->base) : (unsigned long long)ra); } }
+    o->pending_tex_pool = o->pending_samp_pool = NULL;
     o->recording = 2;   // 2: recording, no command yet (cmd_alloc sets begin)
 }
 NVN(nvnCommandBufferEndRecording, NVNcommandHandle, NVNcommandBuffer *c) {

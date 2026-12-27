@@ -270,24 +270,6 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         fputc('\n', stderr);
     }
     dm_backtrace(PLAT_UC_FP(uc));
-    {   uint64_t lr = PLAT_UC_LR(uc) & ~3ull; module_t *lm = module_of((void *)lr);
-        if (lm && !module_of((void *)PLAT_UC_PC(uc))) {
-            uint32_t ins[80]; uint64_t base = lr > 0x120 ? lr - 0x120 : lr;
-            if (!plat_mem_read(base, ins, sizeof ins)) {
-                fprintf(stderr, "[dm] code around lr (%s+%#llx):", lm->name, (unsigned long long)(base - (uint64_t)(uintptr_t)lm->base));
-                for (int i = 0; i < 80; i++) fprintf(stderr, "%s%08x", i % 8 ? " " : "\n[dm]   ", ins[i]);
-                fputc('\n', stderr);
-            }
-            if ((lr - (uint64_t)(uintptr_t)lm->base) == 0xf3a574ull) {
-                uint32_t init_ins[192]; uint64_t ibase = (uint64_t)(uintptr_t)lm->base + 0xf3ae80ull;
-                if (!plat_mem_read(ibase, init_ins, sizeof init_ins)) {
-                    fprintf(stderr, "[dm] code around init (main+0xf3ae80):");
-                    for (int i = 0; i < 192; i++) fprintf(stderr, "%s%08x", i % 8 ? " " : "\n[dm]   ", init_ins[i]);
-                    fputc('\n', stderr);
-                }
-            }
-        }
-    }
     // Both read the stack through the kernel, a word at a time: a stack overflow's sp lies at the end of its mapping, and a fault here would end the report before the thread dump
     // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)
     {   uint64_t sp = PLAT_UC_SP(uc);   // The frame just popped (when a return address was overwritten, the bad value and the leftovers of whatever overwrote it sit below sp)
