@@ -3134,8 +3134,9 @@ def trinity_shaders(path, rel, packs, out):
                 scan_blob(data, label, out)
     return ('unreadable', first, lost) if lost else None
 
-UE3_TAG = bytes.fromhex('c1832a9e')   # an Unreal package's tag; Unreal Engine 3 has a positive file version after it (u16, Batman: Arkham Knight 0x360), or a whole-file chunk block size (0x10000/0x20000/0x40000, BioShock Infinite Startup.xxx); Unreal Engine 4 has a negative legacy version (i32)
-def ue3_package(head): return head[:4] == UE3_TAG and len(head) >= 8 and (0 < struct.unpack_from('<H', head, 4)[0] < 0x8000 or struct.unpack_from('<I', head, 4)[0] in (0x10000, 0x20000, 0x40000))
+UE3_TAG = bytes.fromhex('c1832a9e')   # an Unreal package's tag; Unreal Engine 3 has a positive file version after it (u16, Batman: Arkham Knight 0x360), or a whole-file chunk block size (0x10000/0x20000/0x40000/0x80000/0x100000, BioShock Infinite / Outlast 2); Unreal Engine 4 has a negative legacy version (i32)
+_UE3_WHOLE_BLOCKS = (0x10000, 0x20000, 0x40000, 0x80000, 0x100000)
+def ue3_package(head): return head[:4] == UE3_TAG and len(head) >= 8 and (0 < struct.unpack_from('<H', head, 4)[0] < 0x8000 or struct.unpack_from('<I', head, 4)[0] in _UE3_WHOLE_BLOCKS)
 
 def _ue3_block_decode(blk, u):
     """Decode one UE3 compressed chunk block (zlib, LZ4 block as in BioShock Infinite, else Oodle)."""
@@ -3155,7 +3156,7 @@ def ue3_body(d, label):
     compressed and raw size} and the blocks (Batman: Arkham Knight: blocks of 0x20000 bytes, Oodle Mermaid, 8C 0A; BioShock Infinite: LZ4 blocks, including whole-file compressed packages
     whose first chunk sits at offset 0 and 32 KB zero-padded tails; a block stored whole has its two sizes equal). Zlib and LZ4 blocks are decoded here,
     the others go to the game's own decoder (oodle). A package without chunks is returned as it is"""
-    whole = len(d) >= 16 and d[:4] == UE3_TAG and struct.unpack_from('<I', d, 4)[0] in (0x10000, 0x20000, 0x40000)
+    whole = len(d) >= 16 and d[:4] == UE3_TAG and struct.unpack_from('<I', d, 4)[0] in _UE3_WHOLE_BLOCKS
     i = 0 if whole else d.find(UE3_TAG, 4)
     if i < 0: return d
     out = [] if whole else [d[:i]]
@@ -4748,7 +4749,7 @@ def plain_blob(path, rel, head):
 # scan, then the full one). A file with any other source form, no source (shader_files.tsv's), an archive reader's head, a member the archive lacks or a container not at its offset is
 # scanned whole, as today. The results (scan_file's tuple) are interchangeable with a scan job's: ScanCache keeps them in their own folder (<DM_SPLIT_RESUME>/direct)
 DIRECT = None   # {relative path: ([(member path, kind, offset)], (the map's keys of the file))} of the files the direct scan reads (direct_targets), given when the pool starts
-DIRECT_FORMS = re.compile(r'#BNSH@(0x[0-9a-f]+)#var[0-9]+$|#BAHS@(0x[0-9a-f]+)$|#IDRK@(0x[0-9a-f]+)#GLSLC@0x[0-9a-f]+(#var)?$|#UE3@([0-9a-f]+)\+[0-9a-f]+$')
+DIRECT_FORMS = re.compile(r'#BNSH@(0x[0-9a-f]+)#var[0-9]+$|#BAHS@(0x[0-9a-f]+)$|#IDRK@(0x[0-9a-f]+)#GLSLC@0x[0-9a-f]+(#var)?$|#UE3@([0-9a-f]+)\+[0-9a-f]+$|#UE3LZ4@([0-9a-f]+)$')
 
 def source_file(s, rels):
     """The RomFS file of a map source (without its leading '/'): the shortest prefix ending at a '/', '#' or ':' or the end that is a file of the dump (rels), or None"""
@@ -4783,6 +4784,7 @@ def direct_targets(files):
         elif m.group(2): out[r].add((member, 'BAHS', 0))
         elif m.group(3) and not member: out[r].add((member, 'IDRK', int(m.group(3), 16)))
         elif m.group(5) and not member: out[r].add((member, 'UE3', int(m.group(5), 16)))
+        elif m.group(6) and not member: out[r].add((member, 'UE3LZ4', int(m.group(6), 16)))
         else: plain.add(r); continue
         keys[r].add(k)
     return {r: (sorted(t), tuple(sorted(keys[r]))) for r, t in out.items() if r not in plain}
@@ -4803,13 +4805,21 @@ def direct_file(args, targets, keys):
             if any(k != 'IDRK' for _, k, _ in targets): return None
             idrk_shaders(path, '/' + rel, found, only={o for _, _, o in targets})
         elif head[:4] == b'BMSG' or ue3_package(head):
-            if any(k != 'UE3' for _, k, _ in targets): return None
+            if any(k not in ('UE3', 'UE3LZ4') for _, k, _ in targets): return None
             with open(path, 'rb') as f: raw = f.read()
-            d = ue3_body(raw, '/' + rel) if ue3_package(head) else raw
-            want = set(keys)
-            found += [r for r in ue3_dnbc_direct(d, '/' + rel, sorted({o for _, _, o in targets})) if skey(r[2], r[3]) in want]
+            if all(k == 'UE3LZ4' for _, k, _ in targets):
+                d = raw
+                if ue3_package(head):
+                    try: d = ue3_body(raw, '/' + rel)
+                    except (SystemExit, Exception): d = raw
+                want = set(keys)
+                found += [r for r in shader_readers.ssr_ue3._extract_lz4_nvn_direct(sys.modules[__name__], d, '/' + rel, sorted({o for _, _, o in targets})) if skey(r[2], r[3]) in want]
+            else:
+                d = ue3_body(raw, '/' + rel) if ue3_package(head) else raw
+                want = set(keys)
+                found += [r for r in ue3_dnbc_direct(d, '/' + rel, sorted({o for _, _, o in targets})) if skey(r[2], r[3]) in want]
         else:
-            if any(k in ('IDRK', 'UE3') for _, k, _ in targets): return None
+            if any(k in ('IDRK', 'UE3', 'UE3LZ4') for _, k, _ in targets): return None
             if head[:8] == b'UnityFS\0' or head[:4] in (BND2, SPKG, RFRM, b'BERG', MTARC, SCNE, b'BMSG', b'SRYK') or head[:3] == b'PAK' or head[:8] == GFPAK or ue3_package(head) or head[:4] == b'\0\0\1\0' and path.endswith('.gz'): return None
             large = head[:4] != ZSTD_MAGIC and LARGE_LOCK is not None and os.path.getsize(path) >= LARGE_FILE   # PEANUTS (see large above)
             if large and LARGE_LOCK is not None: LARGE_LOCK.acquire()   # PEANUTS(upstream-candidate): large already implies the lock exists
