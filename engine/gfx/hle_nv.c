@@ -11,8 +11,25 @@ struct nv_allocator g_nv_alloc, g_nv_devtools_alloc;
 static struct { void *mem; unsigned long size; int inited; } g_nv_pool;
 
 #define WHY "NVN has been replaced wholesale with a host null device, so the driver glue layer has nothing to do"
-HLE_FORCE("_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", WHY "; allocator recorded in g_nv_alloc",
-          void, h_nv_SetAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) { g_nv_alloc = (struct nv_allocator){a, f, r, u}; }
+// Record the game's allocator for the host graphics layer AND forward once to sdk's nv::SetGraphicsAllocator
+// so sdk's internal NvOsAlloc / NvOsHeapAllocator (used by Stagefright / android::SharedBuffer in movie
+// extractors) switches off its tiny 16 KiB .bss bootstrap buffer onto the game's real heap.
+HLE_FORCE("_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", WHY "; allocator recorded in g_nv_alloc and forwarded to sdk NvOsAlloc",
+          void, h_nv_SetAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) {
+    g_nv_alloc = (struct nv_allocator){a, f, r, u};
+    static int forwarded = 0;
+    const char *e = getenv("DM_NV_FORWARD_ALLOC");
+    int allow_forward = !(e && e[0] == '0' && e[1] == '\0');
+    if (allow_forward && !forwarded && a && f && r) {
+        void (*real_set)(nv_alloc_fn, nv_free_fn, nv_realloc_fn, void *) =
+            (void (*)(nv_alloc_fn, nv_free_fn, nv_realloc_fn, void *))guest_sym("_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_");
+        if (real_set) {
+            forwarded = 1;
+            real_set(a, f, r, u);
+            LOG("nv::SetGraphicsAllocator: forwarded to sdk (alloc=%p free=%p realloc=%p user=%p)", (void *)a, (void *)f, (void *)r, u);
+        }
+    }
+}
 HLE_FORCE("_ZN2nv28SetGraphicsDevtoolsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", WHY "; allocator recorded in g_nv_devtools_alloc",
           void, h_nv_SetDevAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) { g_nv_devtools_alloc = (struct nv_allocator){a, f, r, u}; }
 HLE_FORCE("_ZN2nv18InitializeGraphicsEPvm", WHY "; pool recorded for nv::GetGraphicsMemoryInfo", void, h_nv_Init, void *mem, unsigned long size) {
