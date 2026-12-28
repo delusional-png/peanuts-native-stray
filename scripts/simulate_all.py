@@ -209,6 +209,24 @@ def run_engine_c_checks() -> tuple[bool, float, str]:
             run = subprocess.run([str(bin_path)], capture_output=True, text=True)
             if run.returncode != 0:
                 return False, time.monotonic() - t0, f"t_android_tbuf.c failed:\n{run.stdout}\n{run.stderr}"
+
+    # 3. Verify movie::SetAllocator OOM fallback hook in hle_movie.c + compile & run t_movie_alloc.c.
+    hle_movie = (ROOT / "engine/host/hle_movie.c").read_text(encoding="utf-8")
+    if "_ZN5movie12SetAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_" not in hle_movie:
+        return False, time.monotonic() - t0, "hle_movie.c missing movie::SetAllocator host fallback hook"
+    ma_test = ROOT / "engine/host/tests/t_movie_alloc.c"
+    if cc and ma_test.is_file():
+        with tempfile.TemporaryDirectory() as td:
+            bin_path = Path(td) / "t_movie_alloc"
+            comp = subprocess.run(
+                [cc, "-O2", "-pthread", "-I", str(ROOT / "engine/host"), str(ma_test), "-o", str(bin_path)],
+                capture_output=True, text=True,
+            )
+            if comp.returncode != 0:
+                return False, time.monotonic() - t0, f"t_movie_alloc.c compile failed:\n{comp.stderr[-400:]}"
+            run = subprocess.run([str(bin_path)], capture_output=True, text=True)
+            if run.returncode != 0:
+                return False, time.monotonic() - t0, f"t_movie_alloc.c failed:\n{run.stdout}\n{run.stderr}"
     return True, time.monotonic() - t0, "C engine checks passed"
 
 

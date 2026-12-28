@@ -10,6 +10,7 @@
 #include "vpx/vp8dx.h"
 #include "hle_movie_avc.h"   // H.264 on VideoToolbox
 #include "hle_movie_yuv.h"   // md_nv12 / md_rgba, shared with hle_codec_video.c
+#include "movie_alloc_fallback.h"        // movie::SetAllocator OOM fallback to host memory
 #include "android/aac_android.h"         // AAC on AMediaCodec
 // Vorbis (movie audio tracks, Link's Awakening): stb_vorbis, built into this file (third_party/stb_vorbis); only its push-data API, floats out
 #define STB_VORBIS_NO_STDIO
@@ -1010,3 +1011,34 @@ HLE_FORCE("_ZN5movie7Decoder24ReleaseOutputBufferIndexEi", "movie decoder: relea
     return 0;
 }
 HLE_FORCE("_ZN5movie7Decoder12GetLastErrorEv", "movie decoder: last error (none)", int, h_movie_LastErr, void **self) { (void)self; return 0; }
+
+// ---------- movie::SetAllocator host OOM fallback ----------
+// Games using NintendoSDK_movie (e.g. Outlast 1, SDK 4.4.1) can pass a fixed-size movie heap to movie::SetAllocator.
+// With multiple concurrent H.264 decoders open (and 16 video output slots), that pool can exhaust and return NULL to
+// MPEG4Extractor / android::MetaData::setData, which passes -ENOMEM (-12) unchecked into VectorImpl::editItemLocation
+// and faults at addr=0x10. Wrapping the callbacks lets normal allocations use the game's pool while spilling any NULL
+// alloc / realloc cleanly into host memory (DM_MOVIE_ALLOC_FALLBACK=0 disables).
+static md_ma_state g_ma = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static void md_ma_log(const char *op, void *in_ptr, size_t size, size_t align, void *out_ptr, size_t copied, uint64_t live) {
+    if (in_ptr) LOG("[movie] SetAllocator fallback: game %s(%p, %zu) returned NULL → host %p (copied %zu B, fallback live %llu)", op, in_ptr, size, out_ptr, copied, (unsigned long long)live);
+    else LOG("[movie] SetAllocator fallback: game %s(%zu, align %zu) returned NULL → host %p (fallback live %llu)", op, size, align, out_ptr, (unsigned long long)live);
+}
+static void *md_ma_alloc_cb(size_t size, size_t align, void *user) { return md_ma_alloc(&g_ma, size, align, user); }
+static void md_ma_free_cb(void *ptr, void *user) { md_ma_free(&g_ma, ptr, user); }
+static void *md_ma_realloc_cb(void *ptr, size_t size, void *user) { return md_ma_realloc(&g_ma, ptr, size, user); }
+
+HLE_FORCE("_ZN5movie12SetAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", "movie allocator: host fallback when the game's movie pool returns NULL (DM_MOVIE_ALLOC_FALLBACK=0 off)",
+          void, h_movie_SetAllocator, md_alloc_fn a, md_free_fn f, md_realloc_fn r, void *user) {
+    static void (*real_set_alloc)(md_alloc_fn, md_free_fn, md_realloc_fn, void *);
+    if (!real_set_alloc) real_set_alloc = (void (*)(md_alloc_fn, md_free_fn, md_realloc_fn, void *))guest_sym("_ZN5movie12SetAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_");
+    if (!real_set_alloc) { LOG("[RED] movie: missing SDK symbol movie::SetAllocator"); return; }
+    const char *env = getenv("DM_MOVIE_ALLOC_FALLBACK");
+    int enabled = !(env && env[0] == '0' && env[1] == '\0');
+    if (enabled && a && f && r) {
+        md_ma_init(&g_ma, a, f, r, md_ma_log);
+        LOG("[movie] SetAllocator wrapped (alloc=%p free=%p realloc=%p user=%p; host fallback on OOM)", (void *)a, (void *)f, (void *)r, user);
+        real_set_alloc(md_ma_alloc_cb, md_ma_free_cb, md_ma_realloc_cb, user);
+    } else {
+        real_set_alloc(a, f, r, user);
+    }
+}
