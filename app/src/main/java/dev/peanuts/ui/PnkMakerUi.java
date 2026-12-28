@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import dev.peanuts.app.AppStorage;
 import dev.peanuts.app.BuildConfig;
 import dev.peanuts.build.PnkDraftBuilder;
 import dev.peanuts.build.PnkNative;
@@ -274,9 +275,20 @@ public final class PnkMakerUi {
             File tempExefs = null;
             try {
                 String shaderMap = new String(Files.readAllBytes(shaderMapFile.toPath()), StandardCharsets.UTF_8);
-                Map<String, String> ids = PnkDraftBuilder.readBuiltBuildIds(workDir);
+                File packDir = null;
+                try { packDir = AppStorage.pack(app, title.titleId); } catch (RuntimeException ignored) {}
+                File kitDir = null;
+                try { kitDir = PnkStore.kitDir(app, title.titleId); } catch (RuntimeException ignored) {}
+                File[] metaDirs = new File[] {
+                        packDir,
+                        kitDir,
+                        workDir,
+                        shaderMapFile.getParentFile(),
+                        shaderMapFile.getParentFile() != null ? shaderMapFile.getParentFile().getParentFile() : null
+                };
+                Map<String, String> ids = PnkDraftBuilder.readBuiltBuildIds(metaDirs);
                 List<String> detectedMods = ids.containsKey("main")
-                        ? PnkDraftBuilder.readBuiltModules(workDir)
+                        ? PnkDraftBuilder.readBuiltModules(metaDirs)
                         : Collections.emptyList();
                 if (!ids.containsKey("main")) {
                     File inspectRoot = dumpDir;

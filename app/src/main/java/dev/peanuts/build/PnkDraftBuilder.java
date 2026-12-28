@@ -205,61 +205,76 @@ public final class PnkDraftBuilder {
      * (`exefs/`, `ondevice/profile/game.tsv`, `profile/game.tsv`, or `game.tsv`),
      * so exporting a completed `.pnk` works even when the base game was converted to `.nup`.
      */
-    public static Map<String, String> readBuiltBuildIds(File workDir) throws IOException {
+    /**
+     * Reads NSO build IDs from one or more built/kit directories (checking `exefs/`, `ondevice/profile/game.tsv`,
+     * `profile/game.tsv`, `game.tsv`, and `pack.tsv`) so exporting a completed `.pnk` never needs the raw NSP/XCI
+     * after the base has been converted to `.nup`.
+     */
+    public static Map<String, String> readBuiltBuildIds(File... dirs) throws IOException {
         Map<String, String> out = new LinkedHashMap<>();
-        if (workDir == null || !workDir.isDirectory()) return out;
-        Map<String, String> fromExefs = readBuildIds(workDir);
-        if (fromExefs.containsKey("main")) return fromExefs;
-        for (String rel : new String[] {
-                "ondevice/profile/game.tsv",
-                "profile/game.tsv",
-                "game.tsv"}) {
-            File tsv = new File(workDir, rel);
-            if (!tsv.isFile()) continue;
-            for (String line : Files.readAllLines(tsv.toPath(), StandardCharsets.UTF_8)) {
-                String t = line.trim();
-                if (t.isEmpty() || t.startsWith("#")) continue;
-                String[] cols = t.split("\t");
-                if (cols.length >= 4 && "build".equals(cols[0])) {
-                    for (int i = 3; i < cols.length; i++) {
-                        int eq = cols[i].indexOf('=');
-                        if (eq > 0 && eq < cols[i].length() - 1) {
-                            String mod = cols[i].substring(0, eq).trim();
-                            String bid = cols[i].substring(eq + 1).trim();
-                            if (!mod.isEmpty() && !bid.isEmpty()) out.put(mod, bid);
+        if (dirs == null) return out;
+        for (File dir : dirs) {
+            if (dir == null || !dir.isDirectory()) continue;
+            Map<String, String> fromExefs = readBuildIds(dir);
+            if (fromExefs.containsKey("main")) return fromExefs;
+            for (String rel : new String[] {
+                    "ondevice/profile/game.tsv",
+                    "profile/game.tsv",
+                    "game.tsv",
+                    "pack.tsv"}) {
+                File tsv = new File(dir, rel);
+                if (!tsv.isFile()) continue;
+                for (String line : Files.readAllLines(tsv.toPath(), StandardCharsets.UTF_8)) {
+                    String t = line.trim();
+                    if (t.isEmpty() || t.startsWith("#")) continue;
+                    String[] cols = t.split("\t");
+                    if (cols.length >= 2 && "build".equals(cols[0])) {
+                        for (int i = 1; i < cols.length; i++) {
+                            int eq = cols[i].indexOf('=');
+                            if (eq > 0 && eq < cols[i].length() - 1) {
+                                String mod = cols[i].substring(0, eq).trim();
+                                String bid = cols[i].substring(eq + 1).trim();
+                                if (!mod.isEmpty() && bid.matches("[0-9a-fA-F]{8,64}")) {
+                                    out.put(mod, bid.toLowerCase(Locale.ROOT));
+                                }
+                            }
                         }
                     }
                 }
+                if (out.containsKey("main")) return out;
             }
-            if (out.containsKey("main")) return out;
         }
         return out;
     }
 
-    /** Reads the loadable module list from a built work directory's `game.tsv` or `exefs/`. */
-    public static List<String> readBuiltModules(File workDir) throws IOException {
-        if (workDir == null || !workDir.isDirectory()) return Collections.emptyList();
-        for (String rel : new String[] {
-                "ondevice/profile/game.tsv",
-                "profile/game.tsv",
-                "game.tsv"}) {
-            File tsv = new File(workDir, rel);
-            if (!tsv.isFile()) continue;
-            for (String line : Files.readAllLines(tsv.toPath(), StandardCharsets.UTF_8)) {
-                String t = line.trim();
-                if (t.isEmpty() || t.startsWith("#")) continue;
-                String[] cols = t.split("\t");
-                if (cols.length >= 2 && "modules".equals(cols[0])) {
-                    List<String> raw = new ArrayList<>();
-                    for (String tok : cols[1].trim().split("\\s+")) {
-                        if (!tok.isEmpty()) raw.add(tok);
+    /** Reads the loadable module list from one or more built/kit directories (`game.tsv`, `pack.tsv`, or `exefs/`). */
+    public static List<String> readBuiltModules(File... dirs) throws IOException {
+        if (dirs == null) return Collections.emptyList();
+        for (File dir : dirs) {
+            if (dir == null || !dir.isDirectory()) continue;
+            for (String rel : new String[] {
+                    "ondevice/profile/game.tsv",
+                    "profile/game.tsv",
+                    "game.tsv",
+                    "pack.tsv"}) {
+                File tsv = new File(dir, rel);
+                if (!tsv.isFile()) continue;
+                for (String line : Files.readAllLines(tsv.toPath(), StandardCharsets.UTF_8)) {
+                    String t = line.trim();
+                    if (t.isEmpty() || t.startsWith("#")) continue;
+                    String[] cols = t.split("\t");
+                    if (cols.length >= 2 && "modules".equals(cols[0])) {
+                        List<String> raw = new ArrayList<>();
+                        for (String tok : cols[1].trim().split("\\s+")) {
+                            if (!tok.isEmpty()) raw.add(tok);
+                        }
+                        List<String> clean = sanitizeModules(raw);
+                        if (!clean.isEmpty()) return clean;
                     }
-                    List<String> clean = sanitizeModules(raw);
-                    if (!clean.isEmpty()) return clean;
                 }
             }
         }
-        Map<String, String> ids = readBuiltBuildIds(workDir);
+        Map<String, String> ids = readBuiltBuildIds(dirs);
         return ids.isEmpty() ? Collections.emptyList() : sanitizeModules(new ArrayList<>(ids.keySet()));
     }
 
