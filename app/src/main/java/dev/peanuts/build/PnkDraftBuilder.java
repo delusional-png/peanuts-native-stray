@@ -218,6 +218,14 @@ public final class PnkDraftBuilder {
      * `engineHint`, `requiredFeatures`, and `toolsVersion`.
      */
     public static File stageFolder(Spec spec, File outDir, String shaderMapTsv) throws DraftException, IOException {
+        return stageFolder(spec, outDir, shaderMapTsv, null);
+    }
+
+    /**
+     * Stages a `.pnk` folder tree, optionally copying verified `shader_pairs.tsv`, `shader_facts.tsv`,
+     * and `pso_pairs.tsv` from {@code splitDir} (used when exporting a completed build's `.pnk` kit).
+     */
+    public static File stageFolder(Spec spec, File outDir, String shaderMapTsv, File splitDir) throws DraftException, IOException {
         validate(spec);
         ToolOverlay.deleteTree(outDir);
         File gameDir = new File(outDir, "dm/games/" + spec.titleId);
@@ -255,9 +263,53 @@ public final class PnkDraftBuilder {
                 : shaderMapTsv;
         Files.write(new File(gameDir, "shader_map.tsv").toPath(), shaders.getBytes(StandardCharsets.UTF_8));
 
+        String[][] extraTables = new String[][] {
+                {"shader_pairs.tsv", "# vertex\tpixel\n"},
+                {"shader_facts.tsv", "# key\tfacts\n"},
+                {"pso_pairs.tsv", "# vertex\tpixel\n"},
+        };
+        for (String[] t : extraTables) {
+            File src = splitDir != null ? new File(splitDir, t[0]) : null;
+            byte[] data = (src != null && src.isFile())
+                    ? Files.readAllBytes(src.toPath())
+                    : t[1].getBytes(StandardCharsets.UTF_8);
+            Files.write(new File(gameDir, t[0]).toPath(), data);
+        }
+
         File sidecar = new File(outDir.getParentFile(), outDir.getName() + ".meta.json");
         Files.write(sidecar.toPath(), metaJson(spec).getBytes(StandardCharsets.UTF_8));
         return outDir;
+    }
+
+    /** Returns true when {@code shaderMap} is missing or has zero non-comment shader rows (a provisional starter kit). */
+    public static boolean isProvisionalShaderMap(File shaderMap) throws IOException {
+        if (shaderMap == null || !shaderMap.isFile() || shaderMap.length() == 0) return true;
+        for (String line : Files.readAllLines(shaderMap.toPath(), StandardCharsets.UTF_8)) {
+            String t = line.trim();
+            if (!t.isEmpty() && !t.startsWith("#")) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Adopts `shader_split.py`'s generated tables (`shader_map.tsv`, `shader_pairs.tsv`, `shader_facts.tsv`,
+     * `pso_pairs.tsv`) into a provisional kit's `repo/games/<titleId>/` directory so `dmsh_build.py` and
+     * `vk_android_build.py` compile all discovered shaders without double-scanning.
+     */
+    public static boolean adoptSplitTablesIfProvisional(File splitDir, File gameProfileDir) throws IOException {
+        if (splitDir == null || gameProfileDir == null || !splitDir.isDirectory() || !gameProfileDir.isDirectory()) return false;
+        File splitMap = new File(splitDir, "shader_map.tsv");
+        if (isProvisionalShaderMap(splitMap)) return false;
+        File profileMap = new File(gameProfileDir, "shader_map.tsv");
+        if (!isProvisionalShaderMap(profileMap)) return false;
+        String[] tables = new String[] {"shader_map.tsv", "shader_pairs.tsv", "shader_facts.tsv", "pso_pairs.tsv"};
+        for (String name : tables) {
+            File src = new File(splitDir, name);
+            if (src.isFile()) {
+                Files.write(new File(gameProfileDir, name).toPath(), Files.readAllBytes(src.toPath()));
+            }
+        }
+        return true;
     }
 
     /**
@@ -269,12 +321,22 @@ public final class PnkDraftBuilder {
             File workDir,
             String shaderMapTsv,
             BinaryOperator<String> converter) throws DraftException, IOException {
+        return buildPnk(spec, workDir, shaderMapTsv, null, converter);
+    }
+
+    /** Overload that also bundles verified split tables from {@code splitDir} into the packed `.pnk`. */
+    public static File buildPnk(
+            Spec spec,
+            File workDir,
+            String shaderMapTsv,
+            File splitDir,
+            BinaryOperator<String> converter) throws DraftException, IOException {
         validate(spec);
         Files.createDirectories(workDir.toPath());
         File stage = new File(workDir, "draft-" + spec.titleId);
         File out = new File(workDir, spec.titleId + "-" + spec.version + ".draft.pnk");
         try {
-            stageFolder(spec, stage, shaderMapTsv);
+            stageFolder(spec, stage, shaderMapTsv, splitDir);
             String json = converter.apply(stage.getPath(), out.getPath());
             if (json == null || !json.contains("\"ok\":true")) {
                 throw new DraftException("pack", json == null ? "Converter returned no output." : json);

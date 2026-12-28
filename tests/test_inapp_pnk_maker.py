@@ -220,7 +220,24 @@ public class InAppPnkMakerJvmTest {
         check(resolvedB.getCanonicalPath().equals(builtInScript.getCanonicalPath()), "gameB stays on built-in");
         check(!resolvedBad.getCanonicalPath().startsWith(new File(overlayRoot, "active").getCanonicalPath()), "traversal blocked in resolveTool");
 
-        System.out.println("PASS: all 15 InAppPnkMakerJvmTest checks succeeded");
+        // 16. stageFolder writes shader_pairs.tsv / shader_facts.tsv / pso_pairs.tsv required by dmsh_build.py
+        check(new File(stage, "dm/games/0100DE70085E8000/shader_pairs.tsv").isFile(), "stageFolder writes shader_pairs.tsv");
+        check(new File(stage, "dm/games/0100DE70085E8000/shader_facts.tsv").isFile(), "stageFolder writes shader_facts.tsv");
+        check(new File(stage, "dm/games/0100DE70085E8000/pso_pairs.tsv").isFile(), "stageFolder writes pso_pairs.tsv");
+
+        // 17. adoptSplitTablesIfProvisional adopts split tables for empty starter kits without touching populated profiles
+        File splitDir = new File(tmp, "split_out");
+        splitDir.mkdirs();
+        Files.write(new File(splitDir, "shader_map.tsv").toPath(), "# k\tsrc\nabcd1234\t/romfs/a#UE3LZ4@0\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(splitDir, "shader_pairs.tsv").toPath(), "vs1\tps1\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(splitDir, "shader_facts.tsv").toPath(), "abcd1234\t{}\n".getBytes(StandardCharsets.UTF_8));
+        File provProf = new File(stage, "dm/games/0100DE70085E8000");
+        check(PnkDraftBuilder.adoptSplitTablesIfProvisional(splitDir, provProf), "adopts split tables into provisional profile");
+        String adoptedPairs = new String(Files.readAllBytes(new File(provProf, "shader_pairs.tsv").toPath()), StandardCharsets.UTF_8);
+        check(adoptedPairs.contains("vs1\tps1"), "adopted shader_pairs.tsv content");
+        check(!PnkDraftBuilder.adoptSplitTablesIfProvisional(splitDir, provProf), "does NOT overwrite already-populated profile");
+
+        System.out.println("PASS: all 17 InAppPnkMakerJvmTest checks succeeded");
     }
 }
 """

@@ -1294,6 +1294,13 @@ public final class PackService extends Service {
                 String empty = emptySplit(j, split);
                 if (empty != null) return empty;
 
+                if (!engine.simulated() && dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
+                    File profDir = new File(PackNative.repo(), "games/" + j.titleId());
+                    if (dev.peanuts.build.PnkDraftBuilder.adoptSplitTablesIfProvisional(split, profDir)) {
+                        Log.i(TAG, "shaders: adopted split shader tables into provisional .pnk profile for " + j.titleId());
+                    }
+                }
+
                 String bad = j.tryAnyway() ? null : splitMatchesProfile(j, split);
                 if (bad != null) return bad;
                 tool = engine.simulated() ? "packer/vk_android_build.py" : "engine/peanuts/reuse/shader_reuse.py";   // vk_android_build.py run by a wrapper that keeps the older library's shaders whose translation is the same (issue #120)

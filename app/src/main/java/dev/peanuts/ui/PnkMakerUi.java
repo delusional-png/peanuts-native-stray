@@ -243,7 +243,7 @@ public final class PnkMakerUi {
                         String.valueOf(Math.max(0L, title.version())), "1.0.0",
                         mainId, ids.getOrDefault("sdk", ""),
                         "unknown", "", toolsVer, Collections.emptyList(), 3);
-                outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), shaderMap, PnkNative::pnkFromFolder);
+                outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), shaderMap, shaderMapFile.getParentFile(), PnkNative::pnkFromFolder);
                 appendLog(app, "export completed .pnk built title=" + title.titleId + " bytes=" + outPnk.length());
             } catch (PnkDraftBuilder.DraftException | IOException | RuntimeException e) {
                 err = e.getMessage() == null ? e.toString() : e.getMessage();
