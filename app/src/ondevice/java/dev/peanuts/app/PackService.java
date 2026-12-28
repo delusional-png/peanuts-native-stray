@@ -1396,10 +1396,10 @@ public final class PackService extends Service {
                 // An installed .pnk kit's game plays with a profile.bin made from the game.tsv the kit placed (PnkStore.placeForPack), beside the pack, where
                 // GenericProfile reads it first: the host's own format, which the kit's compiled profile.bin is not; an APK without the game has no asset of it
                 if (dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
-                    File profGameTsv = new File(new File(new File(PackNative.repo(), "games"), j.titleId()), "game.tsv");
-                    dev.peanuts.build.PnkDraftBuilder.ensureRuntimeProfileKeys(profGameTsv, j.titleId());
                     argv = java.util.Arrays.copyOf(argv, argv.length + 1);
                     argv[argv.length - 1] = "--own-profile";
+                    File profGameTsv = new File(new File(new File(PackNative.repo(), "games"), j.titleId()), "game.tsv");
+                    dev.peanuts.build.PnkDraftBuilder.ensureRuntimeProfileKeys(profGameTsv, j.titleId());
                 }
                 break;
             }
