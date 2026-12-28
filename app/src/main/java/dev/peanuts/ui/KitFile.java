@@ -140,7 +140,18 @@ final class KitFile {
             android.util.Log.w("peanuts", "kit file " + fileName + " [" + e.code + "]: " + e.getMessage());
             if (stopped) return;
             if ("code".equals(e.code)) no("This kit cannot be used", fileName, "It holds code. A kit may only bring tables and settings.");
-            else no("This file cannot be used", fileName, KitImportUi.userErrorMessage(e.code, e.getMessage(), e));
+            else if ("needs_newer_app".equals(e.code)) {
+                closeSteps();
+                drop();
+                Feel.refused(a);
+                String tid = wanted != null ? wanted : "0000000000000000";
+                String reason = e.getMessage() == null ? "missing engine feature" : e.getMessage();
+                ask("warning", "App update or core fix needed", fileName)
+                        .say(KitImportUi.userErrorMessage(e.code, e.getMessage(), e))
+                        .note(NOTHING)
+                        .show("Report missing support", () -> PnkMakerUi.reportMissingShaders(a, tid, fileName, "unknown", reason),
+                                null, null, "OK", null);
+            } else no("This file cannot be used", fileName, KitImportUi.userErrorMessage(e.code, e.getMessage(), e));
         }
 
         /** Refresh Home even if the activity that picked the file has closed */

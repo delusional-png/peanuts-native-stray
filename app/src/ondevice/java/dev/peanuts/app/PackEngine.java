@@ -114,10 +114,17 @@ final class PackNative {
             return 1;
         }
         String[] env;
+        String ovRoot, ovTitle;
         synchronized (PackEngine.ENV) {
             env = PackEngine.ENV.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).toArray(String[]::new);
+            ovRoot = PackEngine.ENV.get("PNK_TOOL_OVERLAY_ROOT");
+            ovTitle = PackEngine.ENV.get("PNK_TOOL_OVERLAY_TITLE");
         }
-        return run0(new File(new File(r, "repo"), tool).getPath(), argv, env, logPath);
+        File repo = new File(r, "repo");
+        File resolved = (ovRoot != null && !ovRoot.isEmpty() && ovTitle != null && !ovTitle.isEmpty())
+                ? dev.peanuts.build.ToolOverlay.resolveTool(new File(ovRoot), repo, tool, ovTitle)
+                : new File(repo, tool);
+        return run0(resolved.getPath(), argv, env, logPath);
     }
 
     /** Starts the packer when it has not started in this process; a failure is left to the run, which says it in its log */

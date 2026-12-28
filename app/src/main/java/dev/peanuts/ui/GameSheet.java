@@ -452,6 +452,9 @@ public final class GameSheet {
             Button importBtn = PUi.button(a, "Import .pnk kit", PUi.Kind.TONAL,
                     Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pickPnk(a, titleId, this::afterPnkImported)));
             PUi.add(c, importBtn, 12, PUi.wrap());
+            Button draftBtn = PUi.button(a, "Draft .pnk & Tools", PUi.Kind.QUIET,
+                    Haptics.on(Haptics.Word.TICK, v -> PnkMakerUi.open(a, title, this::afterPnkImported)));
+            PUi.add(c, draftBtn, 8, PUi.wrap());
             PUi.add(box, c, 12);
             explain(c, () -> show(start("pnk", "build", "Import a .pnk kit",
                     "Add support for this game from a .pnk kit file without updating or restarting the app.", null),

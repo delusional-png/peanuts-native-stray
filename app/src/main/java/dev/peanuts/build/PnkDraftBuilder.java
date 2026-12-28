@@ -1,0 +1,370 @@
+package dev.peanuts.build;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.BinaryOperator;
+
+/**
+ * Stages and builds an unsigned draft `.pnk` compatible with `OldKit` / Rust `oldkit::pnk_from_folder`,
+ * reads NSO0 build IDs directly from a dump folder (`main`, `sdk`), keeps extended draft metadata
+ * (`engineHint`, `requiredFeatures`, `toolsVersion`) in a sidecar `.meta.json` outside the `.pnk`,
+ * and formats privacy-safe reports matching `davdxpx/peanuts-kits`'s `5_core_fix_request.yml`.
+ *
+ * Pure Java (`File` + standard library) so JVM unit tests run without Android framework stubs.
+ */
+public final class PnkDraftBuilder {
+    public static final String CORE_FIX_URL =
+            "https://github.com/davdxpx/peanuts-kits/issues/new?template=5_core_fix_request.yml";
+
+    private PnkDraftBuilder() {}
+
+    public static final class Spec {
+        public final String titleId;
+        public final String name;
+        public final String version;
+        public final String buildTag;
+        public final String displayVersion;
+        public final String mainBuildId;
+        public final String sdkBuildId;
+        public final String engineHint;
+        public final String romfsMarker;
+        public final String toolsVersion;
+        public final List<String> requiredFeatures;
+        public final int baseline;
+
+        public Spec(
+                String titleId,
+                String name,
+                String version,
+                String buildTag,
+                String displayVersion,
+                String mainBuildId,
+                String sdkBuildId,
+                String engineHint,
+                String romfsMarker,
+                List<String> requiredFeatures,
+                int baseline) {
+            this(titleId, name, version, buildTag, displayVersion, mainBuildId, sdkBuildId,
+                    engineHint, romfsMarker, "built-in", requiredFeatures, baseline);
+        }
+
+        public Spec(
+                String titleId,
+                String name,
+                String version,
+                String buildTag,
+                String displayVersion,
+                String mainBuildId,
+                String sdkBuildId,
+                String engineHint,
+                String romfsMarker,
+                String toolsVersion,
+                List<String> requiredFeatures,
+                int baseline) {
+            this.titleId = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
+            this.name = cleanText(name);
+            this.version = (version == null || version.trim().isEmpty()) ? "0.1.0" : version.trim();
+            this.buildTag = (buildTag == null || buildTag.trim().isEmpty()) ? "0" : buildTag.trim();
+            this.displayVersion = (displayVersion == null || displayVersion.trim().isEmpty()) ? "1.0.0" : displayVersion.trim();
+            this.mainBuildId = mainBuildId == null ? "" : mainBuildId.trim().toLowerCase(Locale.ROOT);
+            this.sdkBuildId = sdkBuildId == null ? "" : sdkBuildId.trim().toLowerCase(Locale.ROOT);
+            this.engineHint = cleanText(engineHint);
+            this.romfsMarker = cleanText(romfsMarker);
+            this.toolsVersion = (toolsVersion == null || toolsVersion.trim().isEmpty()) ? "built-in" : cleanText(toolsVersion);
+            this.requiredFeatures = requiredFeatures == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(requiredFeatures));
+            this.baseline = Math.max(0, baseline);
+        }
+    }
+
+    public static final class DraftException extends Exception {
+        public final String code;
+
+        public DraftException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    /**
+     * Reads a module's 16-byte build ID at offset 0x40 of an NSO0 (or NRO0) header,
+     * matching `RewriteKey.buildId()` / `pack_android.py module_build_id`.
+     */
+    public static String readNsoBuildId(File file) throws IOException {
+        if (file == null || !file.isFile() || file.length() < 0x50) return null;
+        byte[] header = new byte[0x50];
+        try (InputStream in = new FileInputStream(file)) {
+            int off = 0;
+            while (off < header.length) {
+                int n = in.read(header, off, header.length - off);
+                if (n <= 0) return null;
+                off += n;
+            }
+        }
+        boolean isNso = header[0] == 'N' && header[1] == 'S' && header[2] == 'O' && header[3] == '0';
+        boolean isNro = header[0x10] == 'N' && header[0x11] == 'R' && header[0x12] == 'O' && header[0x13] == '0';
+        if (!isNso && !isNro) return null;
+        StringBuilder sb = new StringBuilder(32);
+        for (int i = 0x40; i < 0x50; i++) {
+            sb.append(String.format(Locale.ROOT, "%02x", header[i] & 0xff));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Finds the ExeFS folder of an extracted dump directory (supports flat `exefs/`,
+     * console `base/program/0/exefs/`, and highest `updates/<ver>/program/0/exefs/`)
+     * and returns any detected `main` / `sdk` NSO0 build IDs.
+     */
+    public static Map<String, String> readBuildIds(File dumpRoot) throws IOException {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (dumpRoot == null || !dumpRoot.isDirectory()) return out;
+        File exefs = findExefsDir(dumpRoot);
+        if (exefs == null) return out;
+        String mainId = readNsoBuildId(new File(exefs, "main"));
+        if (mainId != null) out.put("main", mainId);
+        String sdkId = readNsoBuildId(new File(exefs, "sdk"));
+        if (sdkId != null) out.put("sdk", sdkId);
+        return out;
+    }
+
+    private static File findExefsDir(File root) {
+        // Prefer highest numeric update's ExeFS if present
+        File updates = new File(root, "updates");
+        if (updates.isDirectory()) {
+            File[] vers = updates.listFiles();
+            File bestExefs = null;
+            long bestVer = -1;
+            if (vers != null) {
+                for (File v : vers) {
+                    if (!v.isDirectory()) continue;
+                    long parsed = parseVersionDir(v.getName());
+                    File cand = firstExistingExefs(v);
+                    if (cand != null && parsed >= bestVer) {
+                        bestVer = parsed;
+                        bestExefs = cand;
+                    }
+                }
+            }
+            if (bestExefs != null) return bestExefs;
+        }
+        File base = firstExistingExefs(new File(root, "base"));
+        if (base != null) return base;
+        return firstExistingExefs(root);
+    }
+
+    private static File firstExistingExefs(File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File[] candidates = new File[] {
+                new File(dir, "program/0/exefs"),
+                new File(dir, "exefs"),
+        };
+        for (File c : candidates) {
+            if (new File(c, "main").isFile()) return c;
+        }
+        return null;
+    }
+
+    private static long parseVersionDir(String name) {
+        if (name == null) return -1;
+        String digits = name.startsWith("v") ? name.substring(1) : name;
+        try {
+            return Long.parseLong(digits);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** Validates inputs before staging a draft `.pnk` folder. */
+    public static void validate(Spec spec) throws DraftException {
+        if (spec == null || !spec.titleId.matches("[0-9A-F]{16}")) {
+            throw new DraftException("title_id", "Title ID must be 16 uppercase hex characters.");
+        }
+        if (spec.name.isEmpty()) {
+            throw new DraftException("name", "Game name is required.");
+        }
+        if (!spec.version.matches("[0-9]+\\.[0-9]+\\.[0-9]+([+-][A-Za-z0-9.-]+)?")) {
+            throw new DraftException("version", "Kit version must be semver (for example 0.1.0).");
+        }
+        if (spec.mainBuildId.isEmpty() || !spec.mainBuildId.matches("[0-9a-f]{8,64}")) {
+            throw new DraftException("build_id", "Main build ID must be hex (8-64 characters).");
+        }
+        if (!spec.sdkBuildId.isEmpty() && !spec.sdkBuildId.matches("[0-9a-f]{8,64}")) {
+            throw new DraftException("sdk_id", "SDK build ID must be hex when provided.");
+        }
+        for (String feat : spec.requiredFeatures) {
+            if (feat == null || !feat.matches("[a-z0-9][a-z0-9._-]{1,48}")) {
+                throw new DraftException("feature", "Invalid capability name: " + feat);
+            }
+        }
+    }
+
+    /**
+     * Writes an `oldkit.rs`-compatible folder tree into {@code outDir}:
+     * `kit.tsv`, `dm/games/<titleId>/game.tsv`, and `dm/games/<titleId>/shader_map.tsv`.
+     * Also writes a sibling sidecar `<outDir>.meta.json` (outside the `.pnk`) preserving
+     * `engineHint`, `requiredFeatures`, and `toolsVersion`.
+     */
+    public static File stageFolder(Spec spec, File outDir, String shaderMapTsv) throws DraftException, IOException {
+        validate(spec);
+        ToolOverlay.deleteTree(outDir);
+        File gameDir = new File(outDir, "dm/games/" + spec.titleId);
+        Files.createDirectories(gameDir.toPath());
+
+        String kitTsv = "format\t1\n"
+                + "title_id\t" + spec.titleId + "\n"
+                + "version\t" + spec.version + "\n";
+        Files.write(new File(outDir, "kit.tsv").toPath(), kitTsv.getBytes(StandardCharsets.UTF_8));
+
+        String pkg = spec.titleId.toLowerCase(Locale.ROOT);
+        StringBuilder game = new StringBuilder();
+        game.append("title_id\t").append(spec.titleId).append('\n');
+        game.append("name\t").append(spec.name).append('\n');
+        game.append("package\t").append(pkg).append('\n');
+        if (spec.baseline > 0) {
+            game.append("baseline\t").append(spec.baseline).append('\n');
+        }
+        if (!spec.romfsMarker.isEmpty()) {
+            game.append("romfs_marker\t").append(spec.romfsMarker).append('\n');
+        }
+        game.append("build\t").append(spec.buildTag)
+                .append('\t').append(spec.displayVersion)
+                .append("\tmain=").append(spec.mainBuildId);
+        if (!spec.sdkBuildId.isEmpty()) {
+            game.append("\tsdk=").append(spec.sdkBuildId);
+        }
+        game.append('\n');
+        Files.write(new File(gameDir, "game.tsv").toPath(), game.toString().getBytes(StandardCharsets.UTF_8));
+
+        String shaders = (shaderMapTsv == null || shaderMapTsv.trim().isEmpty())
+                ? "# shader_key\tsource\n"
+                : shaderMapTsv;
+        Files.write(new File(gameDir, "shader_map.tsv").toPath(), shaders.getBytes(StandardCharsets.UTF_8));
+
+        File sidecar = new File(outDir.getParentFile(), outDir.getName() + ".meta.json");
+        Files.write(sidecar.toPath(), metaJson(spec).getBytes(StandardCharsets.UTF_8));
+        return outDir;
+    }
+
+    /**
+     * Stages the draft kit and packs it via the provided converter (`PnkNative::pnkFromFolder`).
+     * Cleans up the staging directory even on failure.
+     */
+    public static File buildPnk(
+            Spec spec,
+            File workDir,
+            String shaderMapTsv,
+            BinaryOperator<String> converter) throws DraftException, IOException {
+        validate(spec);
+        Files.createDirectories(workDir.toPath());
+        File stage = new File(workDir, "draft-" + spec.titleId);
+        File out = new File(workDir, spec.titleId + "-" + spec.version + ".draft.pnk");
+        try {
+            stageFolder(spec, stage, shaderMapTsv);
+            String json = converter.apply(stage.getPath(), out.getPath());
+            if (json == null || !json.contains("\"ok\":true")) {
+                throw new DraftException("pack", json == null ? "Converter returned no output." : json);
+            }
+            return out;
+        } finally {
+            ToolOverlay.deleteTree(stage);
+        }
+    }
+
+    /**
+     * Exact query parameter map for `davdxpx/peanuts-kits`'s `5_core_fix_request.yml`
+     * YAML issue form (`game`, `workaround`, `without`, `device`).
+     */
+    public static Map<String, String> coreFixQueryParams(
+            String titleId,
+            String name,
+            String engineHint,
+            String shaderContainerHint,
+            String deviceLabel,
+            String appVersion,
+            String toolsVersion,
+            List<String> requestedFeatures) {
+        String id = titleId == null ? "unknown" : titleId.trim().toUpperCase(Locale.ROOT);
+        String safeName = cleanText(name);
+        String game = (safeName.isEmpty() ? id : safeName + " (" + id + ")");
+        String featText = (requestedFeatures == null || requestedFeatures.isEmpty())
+                ? "none requested yet"
+                : String.join(", ", requestedFeatures);
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("title", "Core fix request: " + game);
+        params.put("game", game);
+        params.put("workaround", "Requested [abi].needs feature(s): " + featText);
+        params.put("without", "Missing shader / tool support. Engine hint: "
+                + (cleanText(engineHint).isEmpty() ? "unknown" : cleanText(engineHint))
+                + "; shader container: "
+                + (cleanText(shaderContainerHint).isEmpty() ? "not detected" : cleanText(shaderContainerHint))
+                + "; tools: " + (cleanText(toolsVersion).isEmpty() ? "built-in" : cleanText(toolsVersion)) + ".");
+        params.put("device", (cleanText(deviceLabel).isEmpty() ? "unknown device" : cleanText(deviceLabel))
+                + " | app " + (cleanText(appVersion).isEmpty() ? "dev" : cleanText(appVersion)));
+        return params;
+    }
+
+    /** Privacy-safe human-readable summary matching the form fields above. */
+    public static String missingSupportReport(
+            String titleId,
+            String name,
+            String engineHint,
+            String shaderContainerHint,
+            String appVersion,
+            String toolsVersion,
+            List<String> requestedFeatures) {
+        Map<String, String> p = coreFixQueryParams(
+                titleId, name, engineHint, shaderContainerHint, "", appVersion, toolsVersion, requestedFeatures);
+        return "### Missing shader / tool support report\n\n"
+                + "- **Game:** " + p.get("game") + "\n"
+                + "- **Feature(s):** " + p.get("workaround") + "\n"
+                + "- **Details:** " + p.get("without") + "\n"
+                + "- **App:** `" + (cleanText(appVersion).isEmpty() ? "dev" : cleanText(appVersion)) + "`\n"
+                + "- **Tools:** `" + (cleanText(toolsVersion).isEmpty() ? "built-in" : cleanText(toolsVersion)) + "`\n\n"
+                + "No game files, keys, or local paths are included in this report.\n";
+    }
+
+    private static String metaJson(Spec spec) {
+        StringBuilder feats = new StringBuilder("[");
+        for (int i = 0; i < spec.requiredFeatures.size(); i++) {
+            if (i > 0) feats.append(',');
+            feats.append('"').append(jsonEscape(spec.requiredFeatures.get(i))).append('"');
+        }
+        feats.append(']');
+        return "{\n"
+                + "  \"title_id\": \"" + jsonEscape(spec.titleId) + "\",\n"
+                + "  \"engine_hint\": \"" + jsonEscape(spec.engineHint) + "\",\n"
+                + "  \"tools_version\": \"" + jsonEscape(spec.toolsVersion) + "\",\n"
+                + "  \"required_features\": " + feats + "\n"
+                + "}\n";
+    }
+
+    private static String jsonEscape(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    /** Strips control characters so generated TSV/Markdown/JSON rows cannot be injected. */
+    private static String cleanText(String s) {
+        if (s == null) return "";
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7f) out.append(' ');
+            else out.append(c);
+        }
+        return out.toString().trim();
+    }
+}

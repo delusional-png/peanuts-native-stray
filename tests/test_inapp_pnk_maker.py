@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""JVM unit tests for ToolOverlay and PnkDraftBuilder (no Android SDK needed)."""
+import hashlib
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "app/src/main/java/dev/peanuts/build"
+
+JAVA_TEST = r"""
+import dev.peanuts.build.PnkDraftBuilder;
+import dev.peanuts.build.ToolOverlay;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Locale;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+public class InAppPnkMakerJvmTest {
+    static void check(boolean ok, String msg) {
+        if (!ok) throw new AssertionError(msg);
+    }
+
+    static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    public static void main(String[] args) throws Exception {
+        File tmp = new File(args[0]);
+        String v1ZipSha = args[1];
+        File overlayRoot = new File(tmp, "overlay");
+
+        // 1. Default state
+        check(ToolOverlay.active(overlayRoot) == null, "active should be null initially");
+        check(!ToolOverlay.canRollback(overlayRoot), "no rollback initially");
+
+        // 2. Allowlist security checks
+        check(ToolOverlay.isAllowedEntry("manifest.tsv"), "manifest allowed");
+        check(ToolOverlay.isAllowedEntry("packer/formats/ssr_ue3.py"), "packer py allowed");
+        check(!ToolOverlay.isAllowedEntry("../evil.py"), "traversal blocked");
+        check(!ToolOverlay.isAllowedEntry("packer/../evil.py"), "nested traversal blocked");
+        check(!ToolOverlay.isAllowedEntry("packer/libfoo.so"), "native .so blocked");
+        check(!ToolOverlay.isAllowedEntry("packer/.hidden.py"), "hidden file blocked");
+        check(!ToolOverlay.isAllowedEntry("other/script.py"), "outside packer/ blocked");
+
+        // 3. Install valid overlay v1 with BOTH tree_sha256 and external archive SHA-256
+        ToolOverlay.Info v1 = ToolOverlay.install(new File(tmp, "v1.zip"), overlayRoot, v1ZipSha);
+        check("1.0.0".equals(v1.version), "v1 version");
+        check(!v1.treeSha256.isEmpty(), "v1 treeSha256 recorded");
+        check(v1ZipSha.equals(v1.archiveSha256), "v1 archiveSha256 recorded");
+        check(!ToolOverlay.canRollback(overlayRoot), "no prev after first install");
+
+        // 4. Install valid overlay v2 -> v1 becomes prev
+        ToolOverlay.Info v2 = ToolOverlay.install(new File(tmp, "v2.zip"), overlayRoot);
+        check("1.1.0".equals(v2.version), "v2 version");
+        check(ToolOverlay.canRollback(overlayRoot), "prev exists after v2");
+
+        // 5. Rollback restores v1
+        check(ToolOverlay.rollback(overlayRoot), "rollback succeeded");
+        check("1.0.0".equals(ToolOverlay.active(overlayRoot).version), "rolled back to v1");
+
+        // 6. Reset clears everything
+        ToolOverlay.resetToBuiltIn(overlayRoot);
+        check(ToolOverlay.active(overlayRoot) == null, "reset back to built-in");
+
+        // 7. Bad overlays are rejected (including corrupt bytes and tampered tree_sha256)
+        for (String bad : new String[]{"bad_so.zip", "bad_manifest.zip", "bad_tree_sha.zip", "corrupt.zip"}) {
+            boolean threw = false;
+            try { ToolOverlay.install(new File(tmp, bad), overlayRoot); }
+            catch (ToolOverlay.OverlayException e) { threw = true; }
+            check(threw, "expected OverlayException for " + bad);
+        }
+
+        // 8. Wrong external archive SHA-256 is rejected
+        boolean badExtSha = false;
+        try { ToolOverlay.install(new File(tmp, "v1.zip"), overlayRoot, "0".repeat(64)); }
+        catch (ToolOverlay.OverlayException e) { badExtSha = "digest".equals(e.code); }
+        check(badExtSha, "expected digest OverlayException for wrong external sha");
+
+        // 9. PnkDraftBuilder staging writes sidecar outside outDir (no dropped metadata)
+        File stage = new File(tmp, "draft_stage");
+        PnkDraftBuilder.Spec spec = new PnkDraftBuilder.Spec(
+                "0100de70085e8000", "Outlast 2", "0.1.0", "0", "1.0.0",
+                "abcdef1234567890", "0011223344556677", "ue3", "Engine/a.bin",
+                "overlay-1.0.0", Arrays.asList("packer.ue3_lz4"), 3);
+        PnkDraftBuilder.stageFolder(spec, stage, "# shader_key\tsource\n");
+        String kitTsv = new String(Files.readAllBytes(new File(stage, "kit.tsv").toPath()), StandardCharsets.UTF_8);
+        String gameTsv = new String(Files.readAllBytes(new File(stage, "dm/games/0100DE70085E8000/game.tsv").toPath()), StandardCharsets.UTF_8);
+        File sidecar = new File(tmp, "draft_stage.meta.json");
+        String meta = new String(Files.readAllBytes(sidecar.toPath()), StandardCharsets.UTF_8);
+        check(kitTsv.contains("format\t1\n"), "kit.tsv format");
+        check(gameTsv.contains("main=abcdef1234567890"), "game.tsv main build id");
+        check(meta.contains("\"engine_hint\": \"ue3\""), "sidecar keeps engine_hint");
+        check(meta.contains("\"packer.ue3_lz4\""), "sidecar keeps required_features");
+        check(meta.contains("\"tools_version\": \"overlay-1.0.0\""), "sidecar keeps tools_version");
+        check(!new File(stage, "meta.json").exists(), "sidecar must NOT be inside staged .pnk tree");
+
+        // 10. buildPnk round-trip cleans staging directory
+        File work = new File(tmp, "work");
+        File outPnk = PnkDraftBuilder.buildPnk(spec, work, "# shader_key\tsource\n", (dir, out) -> {
+            try { Files.write(new File(out).toPath(), "fake-pnk".getBytes(StandardCharsets.UTF_8)); }
+            catch (Exception e) { return "{\"ok\":false,\"error\":\"io\"}"; }
+            return "{\"ok\":true,\"title_id\":\"0100DE70085E8000\"}";
+        });
+        check(outPnk.isFile(), "buildPnk created output file");
+        check(!new File(work, "draft-0100DE70085E8000").exists(), "buildPnk cleaned staging dir");
+
+        // 11. Exact 5_core_fix_request.yml URL & field IDs
+        check(PnkDraftBuilder.CORE_FIX_URL.contains("template=5_core_fix_request.yml"), "correct issue template filename");
+        Map<String, String> params = PnkDraftBuilder.coreFixQueryParams(
+                "0100de70085e8000", "Outlast\n2", "ue3", ".tfc/.upk", "OnePlus Pad 2",
+                "0.2.3-dev", "overlay-1.0.0", Collections.singletonList("packer.ue3_lz4"));
+        check(params.containsKey("game") && params.get("game").contains("Outlast 2"), "game param sanitized");
+        check(params.containsKey("workaround") && params.get("workaround").contains("packer.ue3_lz4"), "workaround param");
+        check(params.containsKey("without") && params.get("without").contains("ue3"), "without param");
+        check(params.containsKey("device") && params.get("device").contains("OnePlus Pad 2"), "device param");
+
+        // 12. Validation rejects bad inputs
+        for (PnkDraftBuilder.Spec badSpec : new PnkDraftBuilder.Spec[]{
+                new PnkDraftBuilder.Spec("NOTHEX", "X", "0.1.0", "0", "1.0.0", "abcdef12", "", "", "", null, 0),
+                new PnkDraftBuilder.Spec("0100DE70085E8000", "", "0.1.0", "0", "1.0.0", "abcdef12", "", "", "", null, 0),
+                new PnkDraftBuilder.Spec("0100DE70085E8000", "X", "0.1.0", "0", "1.0.0", "xyz", "", "", "", null, 0),
+                new PnkDraftBuilder.Spec("0100DE70085E8000", "X", "0.1.0", "0", "1.0.0", "abcdef12", "", "", "", Collections.singletonList("BAD KEY!"), 0),
+        }) {
+            boolean threw = false;
+            try { PnkDraftBuilder.validate(badSpec); }
+            catch (PnkDraftBuilder.DraftException e) { threw = true; }
+            check(threw, "expected DraftException");
+        }
+
+        String report = PnkDraftBuilder.missingSupportReport(
+                "0100de70085e8000", "Outlast\n2", "ue3", ".tfc/.upk", "0.2.3-dev", "overlay-1.0.0",
+                Collections.singletonList("packer.ue3_lz4"));
+        check(report.contains("No game files, keys, or local paths"), "report privacy line");
+
+        // 13. Real NSO0/NRO0 build ID extraction (flat, base, updates precedence, invalid header)
+        check(PnkDraftBuilder.readNsoBuildId(new File(tmp, "not_nso")) == null, "reject non-NSO header");
+        Map<String, String> flatIds = PnkDraftBuilder.readBuildIds(new File(tmp, "dump_flat"));
+        check("0102030405060708090a0b0c0d0e0f10".equals(flatIds.get("main")), "flat exefs/main build id");
+        check("1112131415161718191a1b1c1d1e1f20".equals(flatIds.get("sdk")), "flat exefs/sdk build id");
+        Map<String, String> updIds = PnkDraftBuilder.readBuildIds(new File(tmp, "dump_updates"));
+        check("aabbccddeeff00112233445566778899".equals(updIds.get("main")), "highest update overrides base");
+
+        // 14. Real Ed25519 signature verification (valid, wrong key, unsigned rejected when required)
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("Ed25519");
+        KeyPair kp = kpg.generateKeyPair();
+        KeyPair otherKp = kpg.generateKeyPair();
+        byte[] encodedPub = kp.getPublic().getEncoded();
+        byte[] rawPub = Arrays.copyOfRange(encodedPub, encodedPub.length - 32, encodedPub.length);
+        byte[] otherEncodedPub = otherKp.getPublic().getEncoded();
+        byte[] otherRawPub = Arrays.copyOfRange(otherEncodedPub, otherEncodedPub.length - 32, otherEncodedPub.length);
+
+        File stageTmp = new File(tmp, "sig_payload");
+        new File(stageTmp, "packer/formats").mkdirs();
+        Files.write(new File(stageTmp, "packer/formats/ssr_ue3.py").toPath(), "# signed v3\n".getBytes(StandardCharsets.UTF_8));
+        String v3Tree = ToolOverlay.canonicalTreeSha256(stageTmp, Collections.singletonList("packer/formats/ssr_ue3.py"));
+        Signature signer = Signature.getInstance("Ed25519");
+        signer.initSign(kp.getPrivate());
+        signer.update(ToolOverlay.canonicalSignaturePayload("2.0.0", v3Tree));
+        String sigHex = hex(signer.sign());
+
+        File signedZip = new File(tmp, "v3_signed.zip");
+        try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(signedZip))) {
+            z.putNextEntry(new ZipEntry("manifest.tsv"));
+            z.write(("format\t1\nversion\t2.0.0\ntree_sha256\t" + v3Tree + "\nsig_ed25519\t" + sigHex + "\nkey_id\tdev-key-1\n").getBytes(StandardCharsets.UTF_8));
+            z.closeEntry();
+            z.putNextEntry(new ZipEntry("packer/formats/ssr_ue3.py"));
+            z.write("# signed v3\n".getBytes(StandardCharsets.UTF_8));
+            z.closeEntry();
+        }
+        ToolOverlay.Info v3 = ToolOverlay.install(signedZip, overlayRoot, null, rawPub, true);
+        check(v3.verified && "dev-key-1".equals(v3.keyId), "signed overlay verified");
+        check(ToolOverlay.active(overlayRoot).verified, "verified flag persisted in active()");
+
+        boolean wrongKey = false;
+        try { ToolOverlay.install(signedZip, overlayRoot, null, otherRawPub, true); }
+        catch (ToolOverlay.OverlayException e) { wrongKey = "signature".equals(e.code); }
+        check(wrongKey, "wrong Ed25519 key rejected");
+
+        boolean unsignedBlocked = false;
+        try { ToolOverlay.install(new File(tmp, "v1.zip"), overlayRoot, null, rawPub, true); }
+        catch (ToolOverlay.OverlayException e) { unsignedBlocked = "unsigned".equals(e.code); }
+        check(unsignedBlocked, "unsigned overlay blocked when requireSignature=true");
+
+        // 15. Per-game isolation: opted-in game uses overlay, other game strictly uses built-in repo
+        File builtInRepo = new File(tmp, "builtin_repo");
+        new File(builtInRepo, "packer/formats").mkdirs();
+        File builtInScript = new File(builtInRepo, "packer/formats/ssr_ue3.py");
+        Files.write(builtInScript.toPath(), "# builtin\n".getBytes(StandardCharsets.UTF_8));
+
+        String gameA = "0100DE70085E8000";
+        String gameB = "0100000000010000";
+        check(!ToolOverlay.isEnabledForGame(overlayRoot, gameA), "gameA disabled initially");
+        check(ToolOverlay.pythonOverlayPaths(overlayRoot, gameA).isEmpty(), "gameA gets empty overlay path initially");
+        ToolOverlay.enableForGame(overlayRoot, gameA);
+        check(ToolOverlay.isEnabledForGame(overlayRoot, gameA), "gameA enabled");
+        check(!ToolOverlay.isEnabledForGame(overlayRoot, gameB), "gameB stays disabled");
+        check(!ToolOverlay.pythonOverlayPaths(overlayRoot, gameA).isEmpty(), "gameA gets overlay python path");
+        check(ToolOverlay.pythonOverlayPaths(overlayRoot, gameB).isEmpty(), "gameB gets empty python path");
+        File resolvedA = ToolOverlay.resolveTool(overlayRoot, builtInRepo, "packer/formats/ssr_ue3.py", gameA);
+        File resolvedB = ToolOverlay.resolveTool(overlayRoot, builtInRepo, "packer/formats/ssr_ue3.py", gameB);
+        File resolvedBad = ToolOverlay.resolveTool(overlayRoot, builtInRepo, "../evil.py", gameA);
+        check(resolvedA.getCanonicalPath().startsWith(new File(overlayRoot, "active").getCanonicalPath()), "gameA resolves to overlay");
+        check(resolvedB.getCanonicalPath().equals(builtInScript.getCanonicalPath()), "gameB stays on built-in");
+        check(!resolvedBad.getCanonicalPath().startsWith(new File(overlayRoot, "active").getCanonicalPath()), "traversal blocked in resolveTool");
+
+        System.out.println("PASS: all 15 InAppPnkMakerJvmTest checks succeeded");
+    }
+}
+"""
+
+
+def canonical_tree_sha256(files: dict[str, bytes]) -> str:
+    h = hashlib.sha256()
+    for rel in sorted(files):
+        data = files[rel]
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(str(len(data)).encode("ascii"))
+        h.update(b"\0")
+        h.update(data)
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def make_zip(path: Path, files: dict[str, bytes]):
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+
+
+class TestInAppPnkMaker(unittest.TestCase):
+    def test_jvm_suite(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            v1_payload = {"packer/formats/ssr_ue3.py": b"# stub v1\n"}
+            v1_tree = canonical_tree_sha256(v1_payload)
+            v1_zip = d / "v1.zip"
+            make_zip(v1_zip, {
+                "manifest.tsv": f"format\t1\nversion\t1.0.0\ntree_sha256\t{v1_tree}\nnote\tinitial\n".encode("utf-8"),
+                **v1_payload,
+            })
+            v1_zip_sha = hashlib.sha256(v1_zip.read_bytes()).hexdigest()
+
+            v2_payload = {"packer/formats/ssr_ue3.py": b"# stub v2\n"}
+            v2_tree = canonical_tree_sha256(v2_payload)
+            make_zip(d / "v2.zip", {
+                "manifest.tsv": f"format\t1\nversion\t1.1.0\ntree_sha256\t{v2_tree}\nnote\tupdated\n".encode("utf-8"),
+                **v2_payload,
+            })
+            make_zip(d / "bad_so.zip", {
+                "manifest.tsv": b"format\t1\nversion\t1.0.0\n",
+                "packer/evil.so": b"ELF",
+            })
+            make_zip(d / "bad_manifest.zip", {
+                "packer/formats/ssr_ue3.py": b"# missing manifest\n",
+            })
+            make_zip(d / "bad_tree_sha.zip", {
+                "manifest.tsv": f"format\t1\nversion\t1.0.0\ntree_sha256\t{'0'*64}\n".encode("utf-8"),
+                "packer/formats/ssr_ue3.py": b"# tampered\n",
+            })
+            (d / "corrupt.zip").write_bytes(b"PK\x03\x04truncated-junk")
+
+            def fake_nso(bid_hex: str) -> bytes:
+                return b"NSO0" + (b"\x00" * (0x40 - 4)) + bytes.fromhex(bid_hex) + (b"\x00" * 16)
+
+            (d / "not_nso").write_bytes(b"NOPE" + b"\x00" * 0x50)
+            (d / "dump_flat/exefs").mkdir(parents=True)
+            (d / "dump_flat/exefs/main").write_bytes(fake_nso("0102030405060708090a0b0c0d0e0f10"))
+            (d / "dump_flat/exefs/sdk").write_bytes(fake_nso("1112131415161718191a1b1c1d1e1f20"))
+
+            (d / "dump_updates/base/program/0/exefs").mkdir(parents=True)
+            (d / "dump_updates/base/program/0/exefs/main").write_bytes(fake_nso("00000000000000000000000000000001"))
+            (d / "dump_updates/updates/65536/program/0/exefs").mkdir(parents=True)
+            (d / "dump_updates/updates/65536/program/0/exefs/main").write_bytes(fake_nso("11111111111111111111111111111111"))
+            (d / "dump_updates/updates/131072/program/0/exefs").mkdir(parents=True)
+            (d / "dump_updates/updates/131072/program/0/exefs/main").write_bytes(fake_nso("aabbccddeeff00112233445566778899"))
+
+            test_java = d / "InAppPnkMakerJvmTest.java"
+            test_java.write_text(JAVA_TEST, encoding="utf-8")
+            classes = d / "classes"
+            classes.mkdir()
+
+            cmd_c = [
+                "javac", "-d", str(classes),
+                str(ROOT / "app/src/main/java/dev/peanuts/online/Ed25519.java"),
+                str(SRC / "ToolOverlay.java"),
+                str(SRC / "PnkDraftBuilder.java"),
+                str(test_java),
+            ]
+            res_c = subprocess.run(cmd_c, capture_output=True, text=True)
+            self.assertEqual(res_c.returncode, 0, f"javac failed:\n{res_c.stderr}")
+
+            res_r = subprocess.run(
+                ["java", "-cp", str(classes), "InAppPnkMakerJvmTest", str(d), v1_zip_sha],
+                capture_output=True, text=True
+            )
+            self.assertEqual(res_r.returncode, 0, f"java failed:\n{res_r.stdout}\n{res_r.stderr}")
+            self.assertIn("PASS:", res_r.stdout)
+
+    def test_dm_pack_overlay_isolation(self):
+        """Extracts RUNNER from packer/android/dm_pack.c and verifies PNK_TOOL_OVERLAY_PATH is isolated per run."""
+        import ast, re
+        c_src = (ROOT / "packer/android/dm_pack.c").read_text(encoding="utf-8")
+        m = re.search(r'static const char RUNNER\[\] =\s*((?:"(?:[^"\\]|\\.)*"\s*)+);', c_src)
+        self.assertIsNotNone(m, "RUNNER string not found in dm_pack.c")
+        parts = re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1))
+        runner_py = "".join(ast.literal_eval(p) for p in parts)
+        ns = {}
+        exec(runner_py, ns)
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            built = d / "builtin"
+            ov = d / "overlay"
+            built.mkdir()
+            ov.mkdir()
+            (built / "demo_mod.py").write_text("VALUE = 'builtin'\n", encoding="utf-8")
+            (ov / "demo_mod.py").write_text("VALUE = 'overlay'\n", encoding="utf-8")
+            tool = built / "tool.py"
+            tool.write_text("import demo_mod; print(demo_mod.VALUE)\n", encoding="utf-8")
+
+            log1 = d / "run1.log"
+            rc1 = ns["run"](str(tool), [], [f"PNK_TOOL_OVERLAY_PATH={ov}"], str(log1))
+            self.assertEqual(rc1, 0)
+            self.assertEqual(log1.read_text(encoding="utf-8").strip(), "overlay")
+
+            log2 = d / "run2.log"
+            rc2 = ns["run"](str(tool), [], [], str(log2))
+            self.assertEqual(rc2, 0)
+            self.assertEqual(log2.read_text(encoding="utf-8").strip(), "builtin")
+
+
+if __name__ == "__main__":
+    unittest.main()

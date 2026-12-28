@@ -1525,6 +1525,17 @@ public final class PackService extends Service {
             }
         }
 
+        // Isolated per-game tool overlay (only active when explicitly enabled for this game's title ID; wiped by ToolEnv.clear() after each step).
+        File ovRoot = new File(getFilesDir(), dev.peanuts.build.ToolOverlay.DIR_NAME);
+        dev.peanuts.build.ToolOverlay.Info ov = dev.peanuts.build.ToolOverlay.active(ovRoot);
+        String ovPath = dev.peanuts.build.ToolOverlay.pythonOverlayPaths(ovRoot, j.titleId());
+        if (ov != null && !ovPath.isEmpty()) {
+            PackEngine.setenv("PNK_TOOL_OVERLAY_PATH", ovPath);
+            PackEngine.setenv("PNK_TOOL_OVERLAY_ROOT", ovRoot.getPath());
+            PackEngine.setenv("PNK_TOOL_OVERLAY_TITLE", j.titleId());
+            Files.write(log.toPath(), ("[tool-overlay] version=" + ov.version + " verified=" + ov.verified + " isolated=" + j.titleId() + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
+        }
+
         // Tests: ondevice/env.txt, KEY=VALUE lines, overrides any of the above for the tools (e.g. DMSH_VK_XLATE_J=6 to compare the translator's threads)
         File envFile = new File(od, "env.txt");
         if (envFile.isFile()) for (String l : Files.readAllLines(envFile.toPath(), StandardCharsets.UTF_8)) {
