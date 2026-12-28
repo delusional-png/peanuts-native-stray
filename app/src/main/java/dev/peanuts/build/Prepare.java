@@ -237,7 +237,8 @@ final class Prepare {
                 // the new kit, and the step keeps what did not change (rewrite_reuse, shader_reuse); a kit that changes neither is only kept with the pack
                 String fix = Kits.fix(c, id, packDir);
                 boolean kitFix = Kits.asks(fix), kitCode = Kits.FIX_BUILD.equals(fix) || Kits.FIX_CODE.equals(fix), kitShaders = Kits.FIX_BUILD.equals(fix) || Kits.FIX_SHADERS.equals(fix);
-                boolean code = blocking != null || noOrig(packDir) || Boolean.FALSE.equals(Upstream.packCode(c, pack, dumpR)) || kitCode || !GenericProfile.fresh(c, id, packDir), sh = shaders != null || stale || needsShaderRepair(packDir, id) || kitShaders;
+                boolean rtldStale = PnkDraftBuilder.packHasRtld(packDir);
+                boolean code = blocking != null || noOrig(packDir) || Boolean.FALSE.equals(Upstream.packCode(c, pack, dumpR)) || kitCode || !GenericProfile.fresh(c, id, packDir) || rtldStale, sh = shaders != null || stale || needsShaderRepair(packDir, id) || kitShaders;
                 job = Upstream.jobAdopt(r, packDir, code, sh);
                 if (program > 0) Upstream.jobProgram(job, program);
                 Upstream.jobSave(job);
@@ -249,7 +250,7 @@ final class Prepare {
                     return packDir;
                 }
                 log("prepare: redoing " + (code ? "code " : "") + (sh ? "shaders " : "") + "of " + packDir + (blocking != null ? " (" + blocking + ")" : "") + (shaders != null ? " (" + shaders + ")" : "")
-                        + (stale ? " (the game file was imported again)" : "") + (kitFix ? " (a newer build kit: " + fix + ")" : ""));
+                        + (stale ? " (the game file was imported again)" : "") + (kitFix ? " (a newer build kit: " + fix + ")" : "") + (rtldStale ? " (removing rtld from pack)" : ""));
             }
         }
         if (job == null) {
@@ -449,7 +450,8 @@ final class Prepare {
             Object pack = Upstream.packRead(packDir);
             return pack != null && Upstream.packBlocking(c, pack, dump) == null && !Boolean.FALSE.equals(Upstream.packCode(c, pack, dump)) && Upstream.packShaders(packDir, id) == null && !needsShaderRepair(packDir, id)
                     && !Kits.asks(Kits.fix(c, id, packDir))   // a newer build kit that changes a step: not current
-                    && GenericProfile.fresh(c, id, packDir);   // nor one whose own profile is another app version's: the pack step makes it new
+                    && GenericProfile.fresh(c, id, packDir)   // nor one whose own profile is another app version's: the pack step makes it new
+                    && !PnkDraftBuilder.packHasRtld(packDir);   // nor an older draft pack that still lists rtld in pack.tsv
         } catch (ReflectiveOperationException | RuntimeException e) { return true; }   // cannot judge: as before
     }
 

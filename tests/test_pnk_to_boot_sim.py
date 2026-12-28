@@ -396,6 +396,13 @@ class TestPnkToFirstBootSimulation(unittest.TestCase):
             )
             self.assertNotEqual(res_corrupt.returncode, 0, "C boot sim failed to reject corrupt profile.bin")
 
+            # Verify Prepare.java invalidates stale packs containing rtld so Rebuild / "Build what needs building" never skips them
+            prep_src = (ROOT / "app/src/main/java/dev/peanuts/build/Prepare.java").read_text(encoding="utf-8")
+            self.assertGreaterEqual(
+                prep_src.count("PnkDraftBuilder.packHasRtld(packDir)"), 2,
+                "Prepare.java must check PnkDraftBuilder.packHasRtld(packDir) in both run0() and current()",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

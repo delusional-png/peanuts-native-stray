@@ -783,6 +783,34 @@ public final class PnkDraftBuilder {
         return s;
     }
 
+    /**
+     * Returns true if an already-built pack still lists Horizon's {@code rtld} in {@code pack.tsv}.
+     * Peanuts Native's host replaces {@code rtld}; any pack that lists it crashes on boot with
+     * {@code SEGV_ACCERR}, so Rebuild / "Build what needs building" must re-run code + pack to strip it.
+     */
+    public static boolean packHasRtld(File packDir) {
+        if (packDir == null || !packDir.isDirectory()) return false;
+        File packTsv = new File(packDir, "pack.tsv");
+        if (!packTsv.isFile()) return false;
+        try {
+            for (String line : Files.readAllLines(packTsv.toPath(), StandardCharsets.UTF_8)) {
+                int tab = line.indexOf('\t');
+                if (tab <= 0) continue;
+                String k = line.substring(0, tab).trim();
+                String v = line.substring(tab + 1).trim();
+                if ("modules".equals(k)) {
+                    for (String tok : v.split("\\s+")) {
+                        if ("rtld".equalsIgnoreCase(tok)) return true;
+                    }
+                } else if (("build".equals(k) || "mod_build".equals(k)) && v.toLowerCase(Locale.ROOT).startsWith("rtld=")) {
+                    return true;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return false;
+    }
+
     /** Strips control characters so generated TSV/Markdown/JSON rows cannot be injected. */
     private static String cleanText(String s) {
         if (s == null) return "";
