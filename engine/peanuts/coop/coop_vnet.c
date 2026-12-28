@@ -64,12 +64,16 @@ int coop_vnet_is(coop_node *n, int fd) { cnode_lock(n); int r = get(n, fd) != NU
 int coop_vnet_socket(coop_node *n, int family, int type, int proto) {
     if (family != 2 || (type & 0xffff) != 2 || (proto != 0 && proto != 17)) return -COOP_ENETDOWN;
     cnode_lock(n);
-    if (n->ls == COOP_LS_NONE) { cnode_unlock(n); return -COOP_ENETDOWN; }
+    // Allow AF_INET UDP socket creation even before LDN initializes (n->ls == COOP_LS_NONE):
+    // on Horizon, bsd:u allows creating/configuring local UDP sockets offline (only SendTo fails
+    // with ENETUNREACH until a session is up). UE4's FUdpSocketBuilder (e.g. Grounded's
+    // FOEIRemoteMessageManager, main+0xc2557c) dereferences the returned FSocket* without a null check.
     for (int i = 0; i < COOP_FD_MAX; i++) {
         vsock *s = &n->sk[i];
         if (s->used) continue;
         memset(s, 0, sizeof *s); s->used = 1; s->nonblock = !!(type & V_SOCK_NONBLOCK);
-        coop_logf(n, "sock: Socket(%d, %#x, %d) -> virtual %#x%s", family, type, proto, COOP_FD_BASE + i, s->nonblock ? " (non-blocking)" : "");
+        coop_logf(n, "sock: Socket(%d, %#x, %d) -> virtual %#x%s%s", family, type, proto, COOP_FD_BASE + i,
+                  s->nonblock ? " (non-blocking)" : "", n->ls == COOP_LS_NONE ? " (offline)" : "");
         cnode_unlock(n);
         return COOP_FD_BASE + i;
     }
@@ -85,7 +89,7 @@ int coop_vnet_bind(coop_node *n, int fd, const void *sa, uint32_t len) {
     vsock *s = get(n, fd); int r = 0;
     if (!s) r = -COOP_EBADF;
     else if (s->bound) r = -COOP_EINVAL;
-    else if (ip && !(n->subnet && ip == vip_of(n, n->self))) r = -COOP_EADDRNOTAVAIL;
+    else if (ip && ip != 0x7f000001u && !(n->subnet && ip == vip_of(n, n->self))) r = -COOP_EADDRNOTAVAIL;
     else if (port && port_used(n, port)) r = -COOP_EADDRINUSE;
     else if (!port) { autobind(n, s); s->bind_ip = ip; }
     else { s->port = port; s->bind_ip = ip; s->bound = 1; }
