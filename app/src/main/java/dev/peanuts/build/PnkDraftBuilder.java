@@ -200,6 +200,77 @@ public final class PnkDraftBuilder {
         return sanitizeModules(new ArrayList<>(ids.keySet()));
     }
 
+    /**
+     * Reads `main` / `sdk` build IDs from an already-built game work directory
+     * (`exefs/`, `ondevice/profile/game.tsv`, `profile/game.tsv`, or `game.tsv`),
+     * so exporting a completed `.pnk` works even when the base game was converted to `.nup`.
+     */
+    public static Map<String, String> readBuiltBuildIds(File workDir) throws IOException {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (workDir == null || !workDir.isDirectory()) return out;
+        Map<String, String> fromExefs = readBuildIds(workDir);
+        if (fromExefs.containsKey("main")) return fromExefs;
+        for (String rel : new String[] {
+                "ondevice/profile/game.tsv",
+                "profile/game.tsv",
+                "game.tsv"}) {
+            File tsv = new File(workDir, rel);
+            if (!tsv.isFile()) continue;
+            for (String line : Files.readAllLines(tsv.toPath(), StandardCharsets.UTF_8)) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                String[] cols = t.split("\t");
+                if (cols.length >= 4 && "build".equals(cols[0])) {
+                    for (int i = 3; i < cols.length; i++) {
+                        int eq = cols[i].indexOf('=');
+                        if (eq > 0 && eq < cols[i].length() - 1) {
+                            String mod = cols[i].substring(0, eq).trim();
+                            String bid = cols[i].substring(eq + 1).trim();
+                            if (!mod.isEmpty() && !bid.isEmpty()) out.put(mod, bid);
+                        }
+                    }
+                }
+            }
+            if (out.containsKey("main")) return out;
+        }
+        return out;
+    }
+
+    /** Reads the loadable module list from a built work directory's `game.tsv` or `exefs/`. */
+    public static List<String> readBuiltModules(File workDir) throws IOException {
+        if (workDir == null || !workDir.isDirectory()) return Collections.emptyList();
+        for (String rel : new String[] {
+                "ondevice/profile/game.tsv",
+                "profile/game.tsv",
+                "game.tsv"}) {
+            File tsv = new File(workDir, rel);
+            if (!tsv.isFile()) continue;
+            for (String line : Files.readAllLines(tsv.toPath(), StandardCharsets.UTF_8)) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                String[] cols = t.split("\t");
+                if (cols.length >= 2 && "modules".equals(cols[0])) {
+                    List<String> raw = new ArrayList<>();
+                    for (String tok : cols[1].trim().split("\\s+")) {
+                        if (!tok.isEmpty()) raw.add(tok);
+                    }
+                    List<String> clean = sanitizeModules(raw);
+                    if (!clean.isEmpty()) return clean;
+                }
+            }
+        }
+        Map<String, String> ids = readBuiltBuildIds(workDir);
+        return ids.isEmpty() ? Collections.emptyList() : sanitizeModules(new ArrayList<>(ids.keySet()));
+    }
+
+    /** Returns true when {@code file} is an NSP/XCI package readable by `Native.extractExefs` (never `.nup`). */
+    public static boolean isPackageFile(File file) {
+        if (file == null || !file.isFile()) return false;
+        String lower = file.getName().toLowerCase(Locale.ROOT);
+        return lower.endsWith(".nsp") || lower.endsWith(".xci")
+                || lower.endsWith(".nsz") || lower.endsWith(".xcz");
+    }
+
     private static File findExefsDir(File root) {
         // Prefer highest numeric update's ExeFS if present
         File updates = new File(root, "updates");

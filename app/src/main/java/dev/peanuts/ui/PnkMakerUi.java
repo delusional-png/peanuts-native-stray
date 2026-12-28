@@ -254,13 +254,14 @@ public final class PnkMakerUi {
     /** Packs a shareable `.pnk` kit containing the verified `shader_map.tsv` from a completed build and opens Android's file saver. */
     private static void exportCompletedKit(Activity a, LibraryScanner.Title title, ToolOverlay.Info active, File shaderMapFile) {
         Context app = a.getApplicationContext();
+        File workDir = title.workDir();
         File dumpDir = (title.launch != null && title.launch.isDirectory())
                 ? title.launch
                 : (title.base != null && title.base.file != null && title.base.file.isDirectory() ? title.base.file : null);
-        File pkgFile = (dumpDir == null && title.base != null && title.base.file != null && title.base.file.isFile())
+        File pkgFile = (dumpDir == null && title.base != null && PnkDraftBuilder.isPackageFile(title.base.file))
                 ? title.base.file
                 : null;
-        if (dumpDir == null && pkgFile == null) {
+        if ((workDir == null || !workDir.isDirectory()) && dumpDir == null && pkgFile == null) {
             Toasts.makeText(a, "Could not locate game files to read NSO build ID.", Toast.LENGTH_LONG).show();
             return;
         }
@@ -273,25 +274,34 @@ public final class PnkMakerUi {
             File tempExefs = null;
             try {
                 String shaderMap = new String(Files.readAllBytes(shaderMapFile.toPath()), StandardCharsets.UTF_8);
-                File inspectRoot = dumpDir;
-                if (inspectRoot == null) {
-                    if (!ImporterPort.get().available() || !ImporterPort.ensureKeys(app)) {
-                        throw new PnkDraftBuilder.DraftException("keys", "prod.keys and NSP/XCI importer are required.");
+                Map<String, String> ids = PnkDraftBuilder.readBuiltBuildIds(workDir);
+                List<String> detectedMods = ids.containsKey("main")
+                        ? PnkDraftBuilder.readBuiltModules(workDir)
+                        : Collections.emptyList();
+                if (!ids.containsKey("main")) {
+                    File inspectRoot = dumpDir;
+                    if (inspectRoot == null) {
+                        if (!ImporterPort.get().available() || !ImporterPort.ensureKeys(app)) {
+                            throw new PnkDraftBuilder.DraftException("keys", "prod.keys and NSP/XCI importer are required.");
+                        }
+                        List<String> inputs = new ArrayList<>();
+                        if (pkgFile != null) inputs.add(pkgFile.getPath());
+                        if (!title.updates.isEmpty() && PnkDraftBuilder.isPackageFile(title.updates.get(0).file)) {
+                            String upPath = title.updates.get(0).file.getPath();
+                            if (!inputs.contains(upPath)) inputs.add(upPath);
+                        }
+                        if (inputs.isEmpty()) {
+                            throw new PnkDraftBuilder.DraftException("exefs", "Could not find built game.tsv or NSP/XCI package to read NSO build ID.");
+                        }
+                        tempExefs = new File(draftWorkDir(app), "export-exefs-" + title.titleId + "-" + System.nanoTime());
+                        tempExefs.mkdirs();
+                        int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
+                        if (rc != 0) throw new PnkDraftBuilder.DraftException("exefs", "Could not read ExeFS from package (rc=" + rc + ").");
+                        inspectRoot = tempExefs;
                     }
-                    List<String> inputs = new ArrayList<>();
-                    inputs.add(pkgFile.getPath());
-                    if (!title.updates.isEmpty() && title.updates.get(0).file != null && title.updates.get(0).file.isFile()) {
-                        String upPath = title.updates.get(0).file.getPath();
-                        if (!upPath.equals(pkgFile.getPath())) inputs.add(upPath);
-                    }
-                    tempExefs = new File(draftWorkDir(app), "export-exefs-" + title.titleId + "-" + System.nanoTime());
-                    tempExefs.mkdirs();
-                    int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
-                    if (rc != 0) throw new PnkDraftBuilder.DraftException("exefs", "Could not read ExeFS from package (rc=" + rc + ").");
-                    inspectRoot = tempExefs;
+                    ids = PnkDraftBuilder.readBuildIds(inspectRoot);
+                    detectedMods = PnkDraftBuilder.readModules(inspectRoot);
                 }
-                Map<String, String> ids = PnkDraftBuilder.readBuildIds(inspectRoot);
-                List<String> detectedMods = PnkDraftBuilder.readModules(inspectRoot);
                 String mainId = ids.get("main");
                 if (mainId == null || mainId.isEmpty()) {
                     throw new PnkDraftBuilder.DraftException("build_id", "Could not find a valid NSO0 exefs/main build ID.");
