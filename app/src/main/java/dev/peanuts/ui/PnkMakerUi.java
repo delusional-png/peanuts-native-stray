@@ -60,6 +60,62 @@ public final class PnkMakerUi {
         return new File(draftWorkDir(c), "maker.log");
     }
 
+    private static File runLogsDir(Context c) {
+        File ext = c.getExternalFilesDir(null);
+        File cand = ext != null ? new File(ext, "logs") : null;
+        if (cand != null && cand.isDirectory()) return cand;
+        return new File(c.getFilesDir(), "logs");
+    }
+
+    /**
+     * One-tap setup for normal users on an unsupported game: auto-detects ExeFS build IDs & real
+     * modules, enables any installed tool overlay for this game, builds the `.pnk`, and hands it
+     * straight to `KitFile.take()` without an extra intermediate popup.
+     */
+    static void quickCreateAndImport(Activity a, LibraryScanner.Title title, Runnable onKitCreated) {
+        if (title == null) return;
+        Context app = a.getApplicationContext();
+        File root = overlayRoot(app);
+        ToolOverlay.Info active = ToolOverlay.active(root);
+        if (active != null) {
+            try { ToolOverlay.enableForGame(root, title.titleId); } catch (IOException ignored) {}
+        }
+        createDraft(a, title, active, onKitCreated, true);
+    }
+
+    /**
+     * One-tap automatic diagnosis & privacy-safe report for any build or launch failure.
+     * Inspects build logs + crash digests, shows a plain-English self-fix hint if applicable,
+     * and pre-fills the GitHub issue form with zero manual typing.
+     */
+    static void reportGameIssue(Activity a, LibraryScanner.Title title) {
+        if (title == null) return;
+        Context app = a.getApplicationContext();
+        File root = overlayRoot(app);
+        ToolOverlay.Info active = ToolOverlay.active(root);
+        String toolsVer = active == null ? "built-in" : "overlay-" + active.version;
+        String appVer = BuildConfig.VERSION_NAME;
+        String device = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+
+        PnkDraftBuilder.Diagnosis diag = PnkDraftBuilder.diagnose(title.workDir(), runLogsDir(app), title.titleId);
+        String report = PnkDraftBuilder.formatStructuredReport(title.titleId, title.name, appVer, toolsVer, diag);
+        String hint = diag.stage + "/" + diag.category + (diag.errorSignature.isEmpty() ? "" : ": " + diag.errorSignature);
+
+        String message = (diag.userAdvice.isEmpty() ? "" : diag.userAdvice + "\n\n") + report;
+        new Sheet(a)
+                .setTitle("Diagnose & report")
+                .setMessage(message)
+                .setPositiveButton("Copy & open GitHub form", (d, w) ->
+                        copyAndOpenIssue(a, title.titleId, title.name, diag.category, hint, device, appVer, toolsVer, report))
+                .setNeutralButton("Copy only", (d, w) -> {
+                    ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Peanuts game report", report));
+                    Toasts.makeText(a, "Copied diagnostic report.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
     private static synchronized void appendLog(Context c, String line) {
         try {
             File f = logFile(c);
@@ -159,12 +215,8 @@ public final class PnkMakerUi {
             }
         });
 
-        itemList.add("Report game issue / missing support");
-        actions.add(() -> {
-            String diag = PnkDraftBuilder.diagnoseLastFailure(title.workDir());
-            reportMissingShaders(a, title.titleId, title.name, "unknown",
-                    diag.isEmpty() ? "not detected (attach build/crash log if available)" : diag);
-        });
+        itemList.add("Diagnose & report game issue");
+        actions.add(() -> reportGameIssue(a, title));
 
         if (logFile(app).isFile()) {
             itemList.add("View / save maker log");
@@ -446,6 +498,10 @@ public final class PnkMakerUi {
      * (via `Native.extractExefs`, zero RomFS copy) and builds an unsigned `.pnk` on-device.
      */
     private static void createDraft(Activity a, LibraryScanner.Title title, ToolOverlay.Info active, Runnable onKitCreated) {
+        createDraft(a, title, active, onKitCreated, false);
+    }
+
+    private static void createDraft(Activity a, LibraryScanner.Title title, ToolOverlay.Info active, Runnable onKitCreated, boolean autoImport) {
         Context app = a.getApplicationContext();
         File dumpDir = (title.launch != null && title.launch.isDirectory())
                 ? title.launch
@@ -560,6 +616,14 @@ public final class PnkMakerUi {
                             .setNeutralButton("Save log…", (d, w) -> saveLog(a))
                             .setNegativeButton("Close", null)
                             .show();
+                    return;
+                }
+                if (autoImport) {
+                    appendLog(app, "auto-import .pnk kit started title=" + title.titleId + " file=" + created.getName());
+                    KitFile.take(a, Uri.fromFile(created), () -> {
+                        appendLog(app, "auto-import .pnk kit completed title=" + title.titleId);
+                        if (onKitCreated != null) onKitCreated.run();
+                    });
                     return;
                 }
                 new Sheet(a)

@@ -91,7 +91,7 @@ public class PnkToBootStage1 {
         List<String> safe = PnkDraftBuilder.sanitizeModules(Arrays.asList("main", "rtld", "../evil", "sdk", "subsdk0", "bad token"));
         check(String.join(" ", safe).equals("main subsdk0 sdk"), "sanitizeModules hardened: " + safe);
 
-        // Privacy: diagnoseLastFailure redacts Android/Linux/Windows device paths
+        // Privacy + classification: diagnose() classifies build logs AND launch crash digests
         File work = new File(tmp, "diag_work");
         File logs = new File(work, "ondevice/logs");
         logs.mkdirs();
@@ -102,6 +102,34 @@ public class PnkToBootStage1 {
         check(diag.startsWith("pack: "), "diagnoseLastFailure step prefix: " + diag);
         check(!diag.contains("/storage/") && !diag.contains("/data/"), "diagnoseLastFailure redacts paths: " + diag);
         check(diag.contains("<path>"), "diagnoseLastFailure marks redacted path: " + diag);
+
+        // Crash digest classification (rtld relocation crash vs GPU driver vs 0 shaders vs OOM)
+        File runLogs = new File(tmp, "run_logs");
+        runLogs.mkdirs();
+        File crashDigest = new File(runLogs, "01008D4007A1E000-20261228-171634.digest.txt");
+        Files.write(crashDigest.toPath(),
+                "driver: system (default)\n[dm] CRASH sig=11 addr=rtld+0x3198 pc=0x7152678908\n"
+                        .getBytes(StandardCharsets.UTF_8));
+        crashDigest.setLastModified(System.currentTimeMillis() + 5000);
+        PnkDraftBuilder.Diagnosis dBoot = PnkDraftBuilder.diagnose(work, runLogs, "01008D4007A1E000");
+        check("boot".equals(dBoot.stage), "picks newer boot crash digest: " + dBoot.stage);
+        check("PROFILE_MODULES".equals(dBoot.category), "classifies rtld crash as PROFILE_MODULES: " + dBoot.category);
+        String rep = PnkDraftBuilder.formatStructuredReport("01008D4007A1E000", "Outlast", "0.2.3-dev", "overlay-1.0.0", dBoot);
+        check(rep.contains("PROFILE_MODULES") && rep.contains("system (default)"), "structured report includes category & driver");
+
+        File workNoSh = new File(tmp, "diag_nosh");
+        new File(workNoSh, "ondevice/logs").mkdirs();
+        Files.write(new File(workNoSh, "ondevice/logs/split.log").toPath(),
+                "[RED] require_shaders: 0 shaders found\n".getBytes(StandardCharsets.UTF_8));
+        PnkDraftBuilder.Diagnosis dNoSh = PnkDraftBuilder.diagnose(workNoSh, null, "01008D4007A1E000");
+        check("NO_SHADERS_FORMAT".equals(dNoSh.category), "classifies 0 shaders as NO_SHADERS_FORMAT: " + dNoSh.category);
+
+        File workOom = new File(tmp, "diag_oom");
+        new File(workOom, "ondevice/logs").mkdirs();
+        Files.write(new File(workOom, "ondevice/logs/shaders.log").toPath(),
+                "Error: worker killed by SIGKILL (out of memory)\n".getBytes(StandardCharsets.UTF_8));
+        PnkDraftBuilder.Diagnosis dOom = PnkDraftBuilder.diagnose(workOom, null, "01008D4007A1E000");
+        check("OUT_OF_MEMORY".equals(dOom.category), "classifies OOM: " + dOom.category);
 
         System.out.println("PASS_STAGE1");
     }

@@ -581,46 +581,198 @@ public final class PnkDraftBuilder {
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
+    /** Structured, privacy-safe diagnosis of a game's latest build or launch failure. */
+    public static final class Diagnosis {
+        public final String stage;
+        public final String category;
+        public final String userAdvice;
+        public final String errorSignature;
+        public final String gpuDriver;
+
+        public Diagnosis(String stage, String category, String userAdvice, String errorSignature, String gpuDriver) {
+            this.stage = stage == null ? "none" : stage;
+            this.category = category == null ? "UNKNOWN" : category;
+            this.userAdvice = userAdvice == null ? "" : userAdvice;
+            this.errorSignature = errorSignature == null ? "" : errorSignature;
+            this.gpuDriver = gpuDriver == null ? "" : gpuDriver;
+        }
+    }
+
+    /**
+     * Automatically inspects both build logs (`workDir/ondevice/logs/*.log`) and launch crash
+     * digests/logs (`runLogsDir/<titleId>-*.digest.txt|log`), picks the newest failure, classifies
+     * it into a plain-English user hint + machine-readable signature, and scrubs all device paths.
+     */
+    public static Diagnosis diagnose(File workDir, File runLogsDir, String titleId) {
+        String tid = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
+        File bestFile = null;
+        String bestStage = "none";
+        long bestTime = -1;
+
+        if (workDir != null && workDir.isDirectory()) {
+            File logsDir = new File(workDir, "ondevice/logs");
+            if (logsDir.isDirectory()) {
+                for (String step : new String[] {"pack", "shaders", "rewrite", "split"}) {
+                    File f = new File(logsDir, step + ".log");
+                    if (f.isFile() && f.length() > 0 && f.lastModified() >= bestTime) {
+                        String hit = extractErrorLine(f);
+                        if (!hit.isEmpty()) {
+                            bestFile = f;
+                            bestStage = step;
+                            bestTime = f.lastModified();
+                        }
+                    }
+                }
+            }
+        }
+
+        if (runLogsDir != null && runLogsDir.isDirectory() && !tid.isEmpty()) {
+            File[] kids = runLogsDir.listFiles();
+            if (kids != null) {
+                for (File f : kids) {
+                    if (!f.isFile() || f.length() == 0) continue;
+                    String n = f.getName();
+                    if (!n.toUpperCase(Locale.ROOT).startsWith(tid + "-")) continue;
+                    if (!n.endsWith(".digest.txt") && !n.endsWith(".log")) continue;
+                    if (f.lastModified() >= bestTime) {
+                        String hit = extractErrorLine(f);
+                        if (!hit.isEmpty()) {
+                            bestFile = f;
+                            bestStage = "boot";
+                            bestTime = f.lastModified();
+                        }
+                    }
+                }
+            }
+        }
+
+        if (bestFile == null) {
+            return new Diagnosis("none", "NONE",
+                    "No build or crash error detected yet. If a game fails to build or crashes, open this again right after and it will auto-fill the exact error.",
+                    "", "");
+        }
+
+        String rawHit = extractErrorLine(bestFile);
+        String sig = redactPaths(cleanText(rawHit));
+        if (sig.length() > 200) sig = sig.substring(0, 200) + "…";
+        String gpuDriver = extractGpuDriver(bestFile);
+        return classifyDiagnosis(bestStage, sig, gpuDriver);
+    }
+
+    private static Diagnosis classifyDiagnosis(String stage, String sig, String gpuDriver) {
+        String low = sig.toLowerCase(Locale.ROOT);
+        String drvLow = gpuDriver.toLowerCase(Locale.ROOT);
+
+        if (low.contains("modulenotfounderror") || low.contains("importerror")) {
+            return new Diagnosis(stage, "OVERLAY_ERROR",
+                    "The active tool overlay hit a Python import error. Try Reset to built-in or install an updated overlay.",
+                    sig, gpuDriver);
+        }
+        if (low.contains("0 shaders") || low.contains("require_shaders") || low.contains("no shaders")
+                || low.contains("empty shader_map")) {
+            return new Diagnosis(stage, "NO_SHADERS_FORMAT",
+                    "This game's shader format isn't supported yet. Tap Report so a tool overlay can be added for this engine.",
+                    sig, gpuDriver);
+        }
+        if (low.contains("rtld+") || low.contains("gen_runtime_profile") || low.contains("profile.bin")
+                || low.contains("profile-modules")) {
+            return new Diagnosis(stage, "PROFILE_MODULES",
+                    "Game profile or module list mismatch. Tap Rebuild — the app will auto-repair the profile.",
+                    sig, gpuDriver);
+        }
+        if (low.contains("vk_error_") || low.contains("gpu hang") || low.contains("vkcreate")
+                || ("boot".equals(stage) && drvLow.contains("system (default)"))) {
+            return new Diagnosis(stage, "GPU_DRIVER",
+                    "Graphics driver issue (or Qualcomm system default driver was active). Switch to a Turnip driver in Settings and try again.",
+                    sig, gpuDriver);
+        }
+        if (low.contains("sigkill") || low.contains("out of memory") || low.contains("oom")
+                || low.contains("trim_memory") || low.contains("ended by android")) {
+            return new Diagnosis(stage, "OUT_OF_MEMORY",
+                    "Android ran out of RAM during the build. Close background apps and tap Retry — completed steps are saved.",
+                    sig, gpuDriver);
+        }
+        if ("boot".equals(stage) || low.contains("crash sig=") || low.contains("sigsegv") || low.contains("sigabrt")) {
+            return new Diagnosis(stage, "RUNTIME_CRASH",
+                    "The game crashed at launch. Tap Report to send the exact crash signature (no game files or personal paths).",
+                    sig, gpuDriver);
+        }
+        return new Diagnosis(stage, "BUILD_ERROR",
+                "Build stopped at " + stage + ". Tap Report to send the exact redacted error so it can be fixed quickly.",
+                sig, gpuDriver);
+    }
+
+    private static String extractErrorLine(File f) {
+        try {
+            List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String t = lines.get(i).trim();
+                if (t.isEmpty()) continue;
+                String low = t.toLowerCase(Locale.ROOT);
+                if (low.contains("crash sig=") || low.contains("[red]") || low.contains("error:")
+                        || low.contains("exception:") || low.contains("modulenotfounderror")
+                        || low.contains("filenotfounderror") || low.contains("vk_error_")
+                        || low.contains("gpu hang") || low.contains("0 shaders")
+                        || low.contains("require_shaders") || low.contains("sigsegv")
+                        || low.contains("sigkill") || low.contains("failed")) {
+                    return t;
+                }
+            }
+        } catch (IOException ignored) {}
+        return "";
+    }
+
+    private static String extractGpuDriver(File f) {
+        try {
+            List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
+            int cap = Math.min(lines.size(), 80);
+            for (int i = 0; i < cap; i++) {
+                String t = lines.get(i).trim();
+                String low = t.toLowerCase(Locale.ROOT);
+                if (low.startsWith("driver:") || low.startsWith("gpu driver:") || low.contains("driver=")) {
+                    String s = redactPaths(cleanText(t));
+                    return s.length() > 80 ? s.substring(0, 80) : s;
+                }
+            }
+        } catch (IOException ignored) {}
+        return "";
+    }
+
+    /** Formats a compact, machine-readable, 100% privacy-safe diagnostic report for GitHub issues. */
+    public static String formatStructuredReport(
+            String titleId,
+            String name,
+            String appVersion,
+            String toolsVersion,
+            Diagnosis diag) {
+        String id = titleId == null ? "unknown" : titleId.trim().toUpperCase(Locale.ROOT);
+        String safeName = cleanText(name);
+        String game = safeName.isEmpty() ? id : safeName + " (" + id + ")";
+        Diagnosis d = diag == null ? new Diagnosis("none", "NONE", "", "", "") : diag;
+        StringBuilder sb = new StringBuilder();
+        sb.append("### Game diagnostic report\n\n");
+        sb.append("- **Game:** ").append(game).append('\n');
+        sb.append("- **Stage:** `").append(d.stage).append("` | **Category:** `").append(d.category).append("`\n");
+        if (!d.errorSignature.isEmpty()) {
+            sb.append("- **Error:** `").append(d.errorSignature).append("`\n");
+        }
+        if (!d.gpuDriver.isEmpty()) {
+            sb.append("- **GPU driver:** `").append(d.gpuDriver).append("`\n");
+        }
+        sb.append("- **App:** `").append(cleanText(appVersion).isEmpty() ? "dev" : cleanText(appVersion)).append("`");
+        sb.append(" | **Tools:** `").append(cleanText(toolsVersion).isEmpty() ? "built-in" : cleanText(toolsVersion)).append("`\n\n");
+        sb.append("No game files, keys, or personal paths are included.\n");
+        return sb.toString();
+    }
+
     /**
      * Scans a game's `ondevice/logs/{pack,shaders,rewrite,split}.log` for the latest failure line,
      * redacting local filesystem paths so normal users can file a 1-tap privacy-safe report.
      */
     public static String diagnoseLastFailure(File workDir) {
-        if (workDir == null || !workDir.isDirectory()) return "";
-        File logsDir = new File(workDir, "ondevice/logs");
-        if (!logsDir.isDirectory()) return "";
-        String[] steps = new String[] {"pack", "shaders", "rewrite", "split"};
-        File newest = null;
-        String newestStep = "";
-        for (String step : steps) {
-            File f = new File(logsDir, step + ".log");
-            if (f.isFile() && f.length() > 0 && (newest == null || f.lastModified() >= newest.lastModified())) {
-                newest = f;
-                newestStep = step;
-            }
-        }
-        if (newest == null) return "";
-        try {
-            List<String> lines = Files.readAllLines(newest.toPath(), StandardCharsets.UTF_8);
-            String hit = "";
-            for (int i = lines.size() - 1; i >= 0; i--) {
-                String t = lines.get(i).trim();
-                if (t.isEmpty()) continue;
-                String low = t.toLowerCase(Locale.ROOT);
-                if (low.contains("[red]") || low.contains("error:") || low.contains("exception:")
-                        || low.contains("modulenotfounderror") || low.contains("filenotfounderror")
-                        || low.contains("crash") || low.contains("failed")) {
-                    hit = t;
-                    break;
-                }
-            }
-            if (hit.isEmpty()) return "";
-            String redacted = redactPaths(cleanText(hit));
-            if (redacted.length() > 180) redacted = redacted.substring(0, 180) + "…";
-            return newestStep + ": " + redacted;
-        } catch (IOException ignored) {
-            return "";
-        }
+        Diagnosis d = diagnose(workDir, null, "");
+        if ("none".equals(d.stage) || d.errorSignature.isEmpty()) return "";
+        return d.stage + ": " + d.errorSignature;
     }
 
     /** Replaces local filesystem paths with `<path>` so diagnostic reports never leak device paths. */

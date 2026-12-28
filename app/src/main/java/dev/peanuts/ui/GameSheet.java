@@ -447,12 +447,15 @@ public final class GameSheet {
         if (unknown()) {
             PUi.add(box, info(Upstream.profileMissing(title.titleId, title.name)), 4);
             LinearLayout c = card();
-            c.addView(PUi.heading(a, "Import a .pnk kit"));
-            PUi.add(c, PUi.body(a, "Add support for this game from a .pnk kit file without updating or restarting the app."), 6);
-            Button importBtn = PUi.button(a, "Import .pnk kit", PUi.Kind.TONAL,
+            c.addView(PUi.heading(a, "Set up this game"));
+            PUi.add(c, PUi.body(a, "Create a .pnk kit automatically from your game files or import an existing .pnk file."), 6);
+            Button quickBtn = PUi.button(a, "Create .pnk & start", PUi.Kind.TONAL,
+                    Haptics.on(Haptics.Word.TICK, v -> PnkMakerUi.quickCreateAndImport(a, title, this::afterPnkImported)));
+            PUi.add(c, quickBtn, 12, PUi.wrap());
+            Button importBtn = PUi.button(a, "Import .pnk kit", PUi.Kind.QUIET,
                     Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pickPnk(a, titleId, this::afterPnkImported)));
-            PUi.add(c, importBtn, 12, PUi.wrap());
-            Button draftBtn = PUi.button(a, "Create .pnk kit & Tools", PUi.Kind.QUIET,
+            PUi.add(c, importBtn, 8, PUi.wrap());
+            Button draftBtn = PUi.button(a, ".pnk Tools & Report", PUi.Kind.QUIET,
                     Haptics.on(Haptics.Word.TICK, v -> PnkMakerUi.open(a, title, this::afterPnkImported)));
             PUi.add(c, draftBtn, 8, PUi.wrap());
             PUi.add(box, c, 12);
@@ -622,6 +625,11 @@ public final class GameSheet {
         LinearLayout acts = new LinearLayout(a);
         acts.setOrientation(LinearLayout.VERTICAL);
         BuildsPage.stopActions(a, acts, r, title, true);
+        if (!r.cancelled() && title != null) {
+            Button reportBtn = PUi.button(a, "Diagnose & report", PUi.Kind.QUIET,
+                    Haptics.on(Haptics.Word.TICK, v -> PnkMakerUi.reportGameIssue(a, title)));
+            PUi.add(acts, reportBtn, 8, PUi.wrap());
+        }
         PUi.add(c, acts, 10);
         PUi.add(box, c, gap());
         explain(c, () -> show(start("stop", "warning", BuildSteps.shortCause(r.code), BuildSteps.cause(r.code, r.message), null), keys(new String[] {"A", "Choose"}, new String[] {"B", "Back"})));
