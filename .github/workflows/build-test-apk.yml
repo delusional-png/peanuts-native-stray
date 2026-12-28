@@ -79,13 +79,17 @@ jobs:
 
       - name: Fast pipeline & symbol pre-checks
         run: |
-          TESTS=()
-          for t in tests/test_pnk_to_boot_sim.py tests/test_inapp_pnk_maker.py tests/test_first_import.py tests/test_shader_readers.py tests/test_request_codes.py tests/test_split_digest_closure.py; do
-            [ -f "$t" ] && TESTS+=("$t")
-          done
-          if [ "${#TESTS[@]}" -gt 0 ]; then
-            echo "==> Running fast pre-checks: ${TESTS[*]}"
-            python3 -m unittest "${TESTS[@]}"
+          if [ -f scripts/simulate_all.py ]; then
+            python3 scripts/simulate_all.py --full
+          else
+            TESTS=()
+            for t in tests/test_pnk_to_boot_sim.py tests/test_inapp_pnk_maker.py tests/test_first_import.py tests/test_shader_readers.py tests/test_request_codes.py tests/test_split_digest_closure.py; do
+              [ -f "$t" ] && TESTS+=("$t")
+            done
+            if [ "${#TESTS[@]}" -gt 0 ]; then
+              echo "==> Running fast pre-checks: ${TESTS[*]}"
+              python3 -m unittest "${TESTS[@]}"
+            fi
           fi
 
       - name: Set up .NET 10 SDK
