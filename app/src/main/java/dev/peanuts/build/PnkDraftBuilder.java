@@ -74,7 +74,8 @@ public final class PnkDraftBuilder {
             this.titleId = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
             this.name = cleanText(name);
             this.version = (version == null || version.trim().isEmpty()) ? "0.1.0" : version.trim();
-            this.buildTag = (buildTag == null || buildTag.trim().isEmpty()) ? "0" : buildTag.trim();
+            String rawTag = (buildTag == null || buildTag.trim().isEmpty()) ? "0" : buildTag.trim();
+            this.buildTag = rawTag.matches("[0-9]+") ? ("v" + rawTag) : rawTag;
             this.displayVersion = (displayVersion == null || displayVersion.trim().isEmpty()) ? "1.0.0" : displayVersion.trim();
             this.mainBuildId = mainBuildId == null ? "" : mainBuildId.trim().toLowerCase(Locale.ROOT);
             this.sdkBuildId = sdkBuildId == null ? "" : sdkBuildId.trim().toLowerCase(Locale.ROOT);
@@ -227,11 +228,10 @@ public final class PnkDraftBuilder {
                 + "version\t" + spec.version + "\n";
         Files.write(new File(outDir, "kit.tsv").toPath(), kitTsv.getBytes(StandardCharsets.UTF_8));
 
-        String pkg = spec.titleId.toLowerCase(Locale.ROOT);
         StringBuilder game = new StringBuilder();
         game.append("title_id\t").append(spec.titleId).append('\n');
         game.append("name\t").append(spec.name).append('\n');
-        game.append("package\t").append(pkg).append('\n');
+        game.append("package\t").append(spec.buildTag).append('\n');
         if (spec.baseline > 0) {
             game.append("baseline\t").append(spec.baseline).append('\n');
         }
@@ -245,6 +245,9 @@ public final class PnkDraftBuilder {
             game.append("\tsdk=").append(spec.sdkBuildId);
         }
         game.append('\n');
+        game.append("shader_versions\t").append(spec.buildTag).append('\n');
+        game.append("shader_groups\t/=romfs\n");
+        game.append("shader_note\t").append(spec.name).append(" shaders (on-device kit)\n");
         Files.write(new File(gameDir, "game.tsv").toPath(), game.toString().getBytes(StandardCharsets.UTF_8));
 
         String shaders = (shaderMapTsv == null || shaderMapTsv.trim().isEmpty())

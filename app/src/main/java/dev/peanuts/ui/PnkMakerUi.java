@@ -89,16 +89,16 @@ public final class PnkMakerUi {
                 : "Reset tools to built-in (" + toolsLabel + ")";
 
         List<String> itemList = new ArrayList<>();
-        itemList.add("Create draft .pnk from game");
+        itemList.add("Create .pnk kit");
         itemList.add(isolateLabel);
         itemList.add("Install tool overlay (.zip)…");
         itemList.add(revertLabel);
         itemList.add("Report missing shader support");
         boolean hasLog = logFile(app).isFile();
-        if (hasLog) itemList.add("Copy maker log");
+        if (hasLog) itemList.add("View / copy maker log");
 
         new Sheet(a)
-                .setTitle("Draft .pnk & Tools")
+                .setTitle("Create .pnk kit & Tools")
                 .setItems(itemList.toArray(new String[0]), (d, which) -> {
                     if (which == 0) {
                         if (active != null) {
@@ -139,11 +139,31 @@ public final class PnkMakerUi {
                     } else if (which == 4) {
                         reportMissingShaders(a, title.titleId, title.name, "unknown", "not detected");
                     } else if (which == 5 && hasLog) {
-                        copyLog(a);
+                        showLog(a);
                     }
                 })
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private static void showLog(Activity a) {
+        try {
+            File f = logFile(a.getApplicationContext());
+            if (!f.isFile()) {
+                Toasts.makeText(a, "No maker log yet.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            String preview = text.length() > 4000 ? "…\n" + text.substring(text.length() - 4000) : text;
+            new Sheet(a)
+                    .setTitle("Maker log")
+                    .setMessage(preview)
+                    .setPositiveButton("Copy full log", (d, w) -> copyLog(a))
+                    .setNegativeButton("Close", null)
+                    .show();
+        } catch (IOException e) {
+            Toasts.makeText(a, "Could not read maker log.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private static void copyLog(Activity a) {
@@ -244,7 +264,7 @@ public final class PnkMakerUi {
                 : null;
 
         if (dumpDir == null && pkgFile == null) {
-            appendLog(app, "draft aborted for " + title.titleId + ": no dump folder or package file");
+            appendLog(app, "create .pnk kit aborted title=" + title.titleId + ": no dump folder or package file");
             new Sheet(a)
                     .setTitle("Game files not found")
                     .setMessage("Could not locate this game's dump folder or package file on disk.")
@@ -253,13 +273,17 @@ public final class PnkMakerUi {
             return;
         }
 
-        Toasts.makeText(a, "Reading NSO build ID and building draft .pnk…", Toast.LENGTH_SHORT).show();
+        Toasts.makeText(a, "Reading NSO build ID and creating .pnk kit…", Toast.LENGTH_SHORT).show();
         String toolsVer = active == null ? "built-in" : "overlay-" + active.version;
+        String mode = dumpDir != null ? "folder" : "package";
+        appendLog(app, "create .pnk kit start title=" + title.titleId + " name=" + title.name
+                + " mode=" + mode + " updates=" + title.updates.size() + " tools=" + toolsVer);
         new Thread(() -> {
             File outPnk = null;
             String err = null;
             String mainId = null;
             File tempExefs = null;
+            long t0 = System.currentTimeMillis();
             try {
                 File inspectRoot = dumpDir;
                 if (inspectRoot == null) {
@@ -279,6 +303,7 @@ public final class PnkMakerUi {
                     }
                     tempExefs = new File(draftWorkDir(app), "exefs-" + title.titleId + "-" + System.nanoTime());
                     tempExefs.mkdirs();
+                    long tExefs = System.currentTimeMillis();
                     appendLog(app, "extractExefs start title=" + title.titleId + " inputs=" + inputs.size());
                     int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
                     if (rc != 0) {
@@ -286,11 +311,18 @@ public final class PnkMakerUi {
                         throw new PnkDraftBuilder.DraftException("exefs",
                                 "Could not read ExeFS from package (rc=" + rc + (detail != null && !detail.isEmpty() ? ": " + detail : "") + ").");
                     }
+                    appendLog(app, "extractExefs ok title=" + title.titleId + " elapsed=" + (System.currentTimeMillis() - tExefs) + "ms");
                     inspectRoot = tempExefs;
+                } else {
+                    appendLog(app, "inspect extracted dump folder title=" + title.titleId);
                 }
 
                 Map<String, String> ids = PnkDraftBuilder.readBuildIds(inspectRoot);
                 mainId = ids.get("main");
+                String sdkId = ids.getOrDefault("sdk", "");
+                appendLog(app, "readBuildIds title=" + title.titleId + " modules=" + ids.size()
+                        + " main=" + (mainId == null ? "missing" : mainId)
+                        + (sdkId.isEmpty() ? "" : " sdk=" + sdkId));
                 if (mainId == null || mainId.isEmpty()) {
                     throw new PnkDraftBuilder.DraftException("build_id",
                             "Could not find a valid NSO0 exefs/main build ID for this game.");
@@ -303,17 +335,18 @@ public final class PnkMakerUi {
                         String.valueOf(Math.max(0L, title.version())),
                         "1.0.0",
                         mainId,
-                        ids.getOrDefault("sdk", ""),
+                        sdkId,
                         "unknown",
                         "",
                         toolsVer,
                         Collections.emptyList(),
                         3);
                 outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), null, PnkNative::pnkFromFolder);
-                appendLog(app, "draft .pnk built title=" + title.titleId + " main=" + mainId + " bytes=" + outPnk.length());
+                appendLog(app, "pnk kit built title=" + title.titleId + " main=" + mainId
+                        + " bytes=" + outPnk.length() + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
             } catch (PnkDraftBuilder.DraftException | IOException | RuntimeException e) {
                 err = e.getMessage() == null ? e.toString() : e.getMessage();
-                appendLog(app, "draft .pnk failed title=" + title.titleId + ": " + err);
+                appendLog(app, "create .pnk kit failed title=" + title.titleId + ": " + err);
             } finally {
                 if (tempExefs != null) deleteQuietly(tempExefs);
             }
@@ -324,25 +357,32 @@ public final class PnkMakerUi {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 if (failure != null || created == null) {
                     new Sheet(a)
-                            .setTitle("Could not create draft .pnk")
+                            .setTitle("Could not create .pnk kit")
                             .setMessage(failure == null ? "Unknown error." : failure)
                             .setPositiveButton("Report missing support", (d, w) ->
-                                    reportMissingShaders(a, title.titleId, title.name, "unknown", failure == null ? "draft build failed" : failure))
+                                    reportMissingShaders(a, title.titleId, title.name, "unknown", failure == null ? "pnk kit build failed" : failure))
                             .setNeutralButton("Copy log", (d, w) -> copyLog(a))
                             .setNegativeButton("Close", null)
                             .show();
                     return;
                 }
                 new Sheet(a)
-                        .setTitle("Draft .pnk ready")
-                        .setMessage("Built unsigned draft kit for " + title.name + " (" + title.titleId + ").\n"
+                        .setTitle(".pnk kit ready")
+                        .setMessage("Built unsigned .pnk kit for " + title.name + " (" + title.titleId + ").\n"
                                 + "Main NSO build ID: " + foundMain + "\n\n"
-                                + "Import it now to test on-device with Peanuts Native's unsigned kit flow.")
-                        .setPositiveButton("Import draft .pnk", (d, w) -> KitFile.take(a, Uri.fromFile(created), onKitCreated))
+                                + "Import it now, then start Build — shaders are extracted and compiled during the Build step.")
+                        .setPositiveButton("Import .pnk kit", (d, w) -> {
+                            appendLog(app, "import .pnk kit started title=" + title.titleId + " file=" + created.getName());
+                            KitFile.take(a, Uri.fromFile(created), () -> {
+                                appendLog(app, "import .pnk kit completed title=" + title.titleId);
+                                if (onKitCreated != null) onKitCreated.run();
+                            });
+                        })
+                        .setNeutralButton("Copy log", (d, w) -> copyLog(a))
                         .setNegativeButton("Close", null)
                         .show();
             });
-        }, "draft-pnk-build").start();
+        }, "create-pnk-kit").start();
     }
 
     private static void deleteQuietly(File f) {

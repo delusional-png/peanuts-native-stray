@@ -103,6 +103,9 @@ public class InAppPnkMakerJvmTest {
         String meta = new String(Files.readAllBytes(sidecar.toPath()), StandardCharsets.UTF_8);
         check(kitTsv.contains("format\t1\n"), "kit.tsv format");
         check(gameTsv.contains("main=abcdef1234567890"), "game.tsv main build id");
+        check(gameTsv.contains("shader_note\tOutlast 2 shaders (on-device kit)\n"), "game.tsv shader_note required by shader_split.py");
+        check(gameTsv.contains("shader_versions\tv0\n"), "game.tsv shader_versions");
+        check(gameTsv.contains("shader_groups\t/=romfs\n"), "game.tsv shader_groups");
         check(meta.contains("\"engine_hint\": \"ue3\""), "sidecar keeps engine_hint");
         check(meta.contains("\"packer.ue3_lz4\""), "sidecar keeps required_features");
         check(meta.contains("\"tools_version\": \"overlay-1.0.0\""), "sidecar keeps tools_version");
@@ -342,6 +345,84 @@ class TestInAppPnkMaker(unittest.TestCase):
             rc2 = ns["run"](str(tool), [], [], str(log2))
             self.assertEqual(rc2, 0)
             self.assertEqual(log2.read_text(encoding="utf-8").strip(), "builtin")
+
+    def test_java_symbol_references_exist(self):
+        """Statically verifies cross-class calls/constants in our touched Java files against real declarations."""
+        import re
+
+        def strip_comments_and_strings(src: str) -> str:
+            pattern = re.compile(
+                r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+            )
+            return pattern.sub(lambda m: " " if m.group(0)[0] in ('/',) else '""', src)
+
+        def find_java_source(fqcn: str):
+            rel = fqcn.replace(".", "/") + ".java"
+            for base in (ROOT / "app/src/main/java", ROOT / "app/src/ondevice/java"):
+                cand = base / rel
+                if cand.is_file():
+                    return cand
+            return None
+
+        def has_declaration(target_clean: str, sym: str, is_method: bool) -> bool:
+            if is_method:
+                # Matches a real method/constructor signature (modifiers/return type + name + '(')
+                return re.search(rf"(?<!\.)\b{re.escape(sym)}\s*\([^;{{}}]*\)\s*(?:throws\b[^{{;]*)?[{{;]", target_clean) is not None
+            return re.search(rf"\b{re.escape(sym)}\b\s*(?:=|;|,|\))", target_clean) is not None
+
+        def missing_symbols(caller_clean: str, imports: dict[str, str]) -> list[str]:
+            missing = []
+            for cls, fqcn in sorted(imports.items()):
+                if fqcn.endswith(".BuildConfig"):
+                    continue
+                target_path = find_java_source(fqcn)
+                if target_path is None:
+                    missing.append(f"missing source for import {fqcn}")
+                    continue
+                target_clean = strip_comments_and_strings(target_path.read_text(encoding="utf-8"))
+                for sym in sorted(set(re.findall(rf"\b{re.escape(cls)}\.([A-Za-z_][A-Za-z0-9_]*)\s*\(", caller_clean))):
+                    if not has_declaration(target_clean, sym, True):
+                        missing.append(f"{cls}.{sym}() not declared in {target_path.name}")
+                for sym in sorted(set(re.findall(rf"\b{re.escape(cls)}\.([A-Z][A-Z0-9_]+)\b", caller_clean))):
+                    if not has_declaration(target_clean, sym, False):
+                        missing.append(f"{cls}.{sym} not declared in {target_path.name}")
+            return missing
+
+        # 1. Verify every dev.peanuts.* import used statically by PnkMakerUi.java
+        ui_raw = (ROOT / "app/src/main/java/dev/peanuts/ui/PnkMakerUi.java").read_text(encoding="utf-8")
+        ui_clean = strip_comments_and_strings(ui_raw)
+        ui_imports = {
+            m.group(2): m.group(1) + "." + m.group(2)
+            for m in re.finditer(r"^\s*import\s+(dev\.peanuts\.[A-Za-z0-9_.]+)\.([A-Za-z0-9_]+)\s*;", ui_clean, re.M)
+        }
+        # Same-package siblings referenced without an explicit import
+        ui_imports.setdefault("KitFile", "dev.peanuts.ui.KitFile")
+        ui_imports.setdefault("Toasts", "dev.peanuts.ui.Toasts")
+        ui_imports.setdefault("Sheet", "dev.peanuts.ui.Sheet")
+        ui_imports.setdefault("LibraryScanner", "dev.peanuts.ui.LibraryScanner")
+        errors = missing_symbols(ui_clean, ui_imports)
+        self.assertEqual(errors, [], "Unresolved references in PnkMakerUi.java:\n" + "\n".join(errors))
+
+        # 2. Verify all PnkMakerUi.* / ToolOverlay.* calls in every other file we modified
+        touched = [
+            ROOT / "app/src/main/java/dev/peanuts/ui/GameSheet.java",
+            ROOT / "app/src/main/java/dev/peanuts/ui/KitFile.java",
+            ROOT / "app/src/main/java/dev/peanuts/ui/LibrarySettings.java",
+            ROOT / "app/src/ondevice/java/dev/peanuts/app/PackEngine.java",
+            ROOT / "app/src/ondevice/java/dev/peanuts/app/PackService.java",
+        ]
+        own_targets = {
+            "PnkMakerUi": "dev.peanuts.ui.PnkMakerUi",
+            "ToolOverlay": "dev.peanuts.build.ToolOverlay",
+        }
+        for path in touched:
+            clean = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+            errs = missing_symbols(clean, own_targets)
+            self.assertEqual(errs, [], f"Unresolved references in {path.name}:\n" + "\n".join(errs))
+
+        # 3. Mutation check: prove the verifier actually catches GpuHere.deviceModel()
+        bogus = missing_symbols("String d = GpuHere.deviceModel();", {"GpuHere": "dev.peanuts.app.GpuHere"})
+        self.assertTrue(any("GpuHere.deviceModel()" in e for e in bogus), "verifier failed to catch bogus GpuHere.deviceModel()")
 
 
 if __name__ == "__main__":
