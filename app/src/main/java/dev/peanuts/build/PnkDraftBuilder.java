@@ -41,6 +41,7 @@ public final class PnkDraftBuilder {
         public final String toolsVersion;
         public final List<String> requiredFeatures;
         public final int baseline;
+        public final List<String> modules;
 
         public Spec(
                 String titleId,
@@ -55,7 +56,7 @@ public final class PnkDraftBuilder {
                 List<String> requiredFeatures,
                 int baseline) {
             this(titleId, name, version, buildTag, displayVersion, mainBuildId, sdkBuildId,
-                    engineHint, romfsMarker, "built-in", requiredFeatures, baseline);
+                    engineHint, romfsMarker, "built-in", requiredFeatures, baseline, null);
         }
 
         public Spec(
@@ -71,6 +72,24 @@ public final class PnkDraftBuilder {
                 String toolsVersion,
                 List<String> requiredFeatures,
                 int baseline) {
+            this(titleId, name, version, buildTag, displayVersion, mainBuildId, sdkBuildId,
+                    engineHint, romfsMarker, toolsVersion, requiredFeatures, baseline, null);
+        }
+
+        public Spec(
+                String titleId,
+                String name,
+                String version,
+                String buildTag,
+                String displayVersion,
+                String mainBuildId,
+                String sdkBuildId,
+                String engineHint,
+                String romfsMarker,
+                String toolsVersion,
+                List<String> requiredFeatures,
+                int baseline,
+                List<String> modules) {
             this.titleId = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
             this.name = cleanText(name);
             this.version = (version == null || version.trim().isEmpty()) ? "0.1.0" : version.trim();
@@ -86,7 +105,33 @@ public final class PnkDraftBuilder {
                     ? Collections.emptyList()
                     : Collections.unmodifiableList(new ArrayList<>(requiredFeatures));
             this.baseline = Math.max(0, baseline);
+            this.modules = Collections.unmodifiableList(sanitizeModules(modules));
         }
+    }
+
+    /**
+     * Normalizes a module list to Switch console load order (`main`, `subsdk0..9`, other, `sdk`),
+     * strictly excluding `rtld` (which `libnxhost.so` replaces) and rejecting unsafe tokens.
+     */
+    public static List<String> sanitizeModules(List<String> raw) {
+        List<String> out = new ArrayList<>();
+        boolean hasSdk = false;
+        if (raw != null) {
+            for (String m : raw) {
+                if (m == null) continue;
+                String t = m.trim();
+                if (t.isEmpty() || "rtld".equals(t) || !t.matches("[A-Za-z0-9_]+")) continue;
+                if ("sdk".equals(t)) { hasSdk = true; continue; }
+                if (!out.contains(t)) out.add(t);
+            }
+        }
+        if (out.isEmpty()) {
+            out.add("main");
+            out.add("subsdk0");
+            hasSdk = true;
+        }
+        if (hasSdk) out.add("sdk");
+        return out;
     }
 
     public static final class DraftException extends Exception {
@@ -135,9 +180,24 @@ public final class PnkDraftBuilder {
         if (exefs == null) return out;
         String mainId = readNsoBuildId(new File(exefs, "main"));
         if (mainId != null) out.put("main", mainId);
+        for (int i = 0; i < 10; i++) {
+            String sub = "subsdk" + i;
+            String subId = readNsoBuildId(new File(exefs, sub));
+            if (subId != null) out.put(sub, subId);
+        }
         String sdkId = readNsoBuildId(new File(exefs, "sdk"));
         if (sdkId != null) out.put("sdk", sdkId);
         return out;
+    }
+
+    /**
+     * Detects the real loadable NSO0 modules present in {@code dumpRoot}'s ExeFS in exact Switch
+     * console order (`main`, `subsdk0..9`, `sdk`), strictly excluding `rtld`.
+     */
+    public static List<String> readModules(File dumpRoot) throws IOException {
+        Map<String, String> ids = readBuildIds(dumpRoot);
+        if (ids.isEmpty()) return Collections.emptyList();
+        return sanitizeModules(new ArrayList<>(ids.keySet()));
     }
 
     private static File findExefsDir(File root) {
@@ -242,7 +302,7 @@ public final class PnkDraftBuilder {
         game.append("name\t").append(spec.name).append('\n');
         game.append("package\t").append(spec.buildTag).append('\n');
         game.append("pad_layout\tfull\n");
-        game.append("modules\tmain subsdk0 sdk\n");
+        game.append("modules\t").append(String.join(" ", spec.modules)).append('\n');
         if (spec.baseline > 0) {
             game.append("baseline\t").append(spec.baseline).append('\n');
         }
@@ -519,6 +579,56 @@ public final class PnkDraftBuilder {
     private static String jsonEscape(String s) {
         if (s == null) return "";
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    /**
+     * Scans a game's `ondevice/logs/{pack,shaders,rewrite,split}.log` for the latest failure line,
+     * redacting local filesystem paths so normal users can file a 1-tap privacy-safe report.
+     */
+    public static String diagnoseLastFailure(File workDir) {
+        if (workDir == null || !workDir.isDirectory()) return "";
+        File logsDir = new File(workDir, "ondevice/logs");
+        if (!logsDir.isDirectory()) return "";
+        String[] steps = new String[] {"pack", "shaders", "rewrite", "split"};
+        File newest = null;
+        String newestStep = "";
+        for (String step : steps) {
+            File f = new File(logsDir, step + ".log");
+            if (f.isFile() && f.length() > 0 && (newest == null || f.lastModified() >= newest.lastModified())) {
+                newest = f;
+                newestStep = step;
+            }
+        }
+        if (newest == null) return "";
+        try {
+            List<String> lines = Files.readAllLines(newest.toPath(), StandardCharsets.UTF_8);
+            String hit = "";
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String t = lines.get(i).trim();
+                if (t.isEmpty()) continue;
+                String low = t.toLowerCase(Locale.ROOT);
+                if (low.contains("[red]") || low.contains("error:") || low.contains("exception:")
+                        || low.contains("modulenotfounderror") || low.contains("filenotfounderror")
+                        || low.contains("crash") || low.contains("failed")) {
+                    hit = t;
+                    break;
+                }
+            }
+            if (hit.isEmpty()) return "";
+            String redacted = redactPaths(cleanText(hit));
+            if (redacted.length() > 180) redacted = redacted.substring(0, 180) + "…";
+            return newestStep + ": " + redacted;
+        } catch (IOException ignored) {
+            return "";
+        }
+    }
+
+    /** Replaces local filesystem paths with `<path>` so diagnostic reports never leak device paths. */
+    public static String redactPaths(String text) {
+        if (text == null || text.isEmpty()) return "";
+        String s = text.replaceAll("(?:/(?:data|storage|sdcard|mnt|Users|home|tmp)/[^\\s'\"`<>|;,)]+)", "<path>");
+        s = s.replaceAll("[A-Za-z]:\\\\[^\\s'\"`<>|;,)]+", "<path>");
+        return s;
     }
 
     /** Strips control characters so generated TSV/Markdown/JSON rows cannot be injected. */

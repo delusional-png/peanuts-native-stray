@@ -159,8 +159,12 @@ public final class PnkMakerUi {
             }
         });
 
-        itemList.add("Report missing shader support");
-        actions.add(() -> reportMissingShaders(a, title.titleId, title.name, "unknown", "not detected"));
+        itemList.add("Report game issue / missing support");
+        actions.add(() -> {
+            String diag = PnkDraftBuilder.diagnoseLastFailure(title.workDir());
+            reportMissingShaders(a, title.titleId, title.name, "unknown",
+                    diag.isEmpty() ? "not detected (attach build/crash log if available)" : diag);
+        });
 
         if (logFile(app).isFile()) {
             itemList.add("View / save maker log");
@@ -235,6 +239,7 @@ public final class PnkMakerUi {
                     inspectRoot = tempExefs;
                 }
                 Map<String, String> ids = PnkDraftBuilder.readBuildIds(inspectRoot);
+                List<String> detectedMods = PnkDraftBuilder.readModules(inspectRoot);
                 String mainId = ids.get("main");
                 if (mainId == null || mainId.isEmpty()) {
                     throw new PnkDraftBuilder.DraftException("build_id", "Could not find a valid NSO0 exefs/main build ID.");
@@ -244,7 +249,7 @@ public final class PnkMakerUi {
                         title.titleId, displayName, "0.1.0",
                         String.valueOf(Math.max(0L, title.version())), "1.0.0",
                         mainId, ids.getOrDefault("sdk", ""),
-                        "unknown", "", toolsVer, Collections.emptyList(), 3);
+                        "unknown", "", toolsVer, Collections.emptyList(), 3, detectedMods);
                 outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), shaderMap, shaderMapFile.getParentFile(), PnkNative::pnkFromFolder);
                 appendLog(app, "export completed .pnk built title=" + title.titleId + " bytes=" + outPnk.length());
             } catch (PnkDraftBuilder.DraftException | IOException | RuntimeException e) {
@@ -468,6 +473,7 @@ public final class PnkMakerUi {
             File outPnk = null;
             String err = null;
             String mainId = null;
+            String modSummary = null;
             File tempExefs = null;
             long t0 = System.currentTimeMillis();
             try {
@@ -504,9 +510,11 @@ public final class PnkMakerUi {
                 }
 
                 Map<String, String> ids = PnkDraftBuilder.readBuildIds(inspectRoot);
+                List<String> detectedMods = PnkDraftBuilder.readModules(inspectRoot);
                 mainId = ids.get("main");
                 String sdkId = ids.getOrDefault("sdk", "");
-                appendLog(app, "readBuildIds title=" + title.titleId + " modules=" + ids.size()
+                modSummary = String.join(" ", detectedMods.isEmpty() ? PnkDraftBuilder.sanitizeModules(null) : detectedMods);
+                appendLog(app, "readBuildIds title=" + title.titleId + " modules=[" + modSummary + "]"
                         + " main=" + (mainId == null ? "missing" : mainId)
                         + (sdkId.isEmpty() ? "" : " sdk=" + sdkId));
                 if (mainId == null || mainId.isEmpty()) {
@@ -526,7 +534,8 @@ public final class PnkMakerUi {
                         "",
                         toolsVer,
                         Collections.emptyList(),
-                        3);
+                        3,
+                        detectedMods);
                 outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), null, PnkNative::pnkFromFolder);
                 appendLog(app, "pnk kit built title=" + title.titleId + " main=" + mainId
                         + " bytes=" + outPnk.length() + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
@@ -539,13 +548,14 @@ public final class PnkMakerUi {
             final File created = outPnk;
             final String failure = err;
             final String foundMain = mainId;
+            final String foundMods = modSummary;
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 if (failure != null || created == null) {
                     new Sheet(a)
                             .setTitle("Could not create .pnk kit")
                             .setMessage(failure == null ? "Unknown error." : failure)
-                            .setPositiveButton("Report missing support", (d, w) ->
+                            .setPositiveButton("Report game issue", (d, w) ->
                                     reportMissingShaders(a, title.titleId, title.name, "unknown", failure == null ? "pnk kit build failed" : failure))
                             .setNeutralButton("Save log…", (d, w) -> saveLog(a))
                             .setNegativeButton("Close", null)
@@ -555,9 +565,10 @@ public final class PnkMakerUi {
                 new Sheet(a)
                         .setTitle(".pnk kit ready")
                         .setMessage("Built unsigned .pnk kit for " + title.name + " (" + title.titleId + ").\n"
+                                + "Modules: " + (foundMods == null ? "main subsdk0 sdk" : foundMods) + "\n"
                                 + "Main NSO build ID: " + foundMain + "\n\n"
-                                + "Import it now, then start Build — shaders are extracted and compiled during the Build step.")
-                        .setPositiveButton("Import .pnk kit", (d, w) -> {
+                                + "Tap Import & continue, then start Build — shaders are extracted and compiled automatically.")
+                        .setPositiveButton("Import & continue", (d, w) -> {
                             appendLog(app, "import .pnk kit started title=" + title.titleId + " file=" + created.getName());
                             KitFile.take(a, Uri.fromFile(created), () -> {
                                 appendLog(app, "import .pnk kit completed title=" + title.titleId);
