@@ -237,7 +237,22 @@ public class InAppPnkMakerJvmTest {
         check(adoptedPairs.contains("vs1\tps1"), "adopted shader_pairs.tsv content");
         check(!PnkDraftBuilder.adoptSplitTablesIfProvisional(splitDir, provProf), "does NOT overwrite already-populated profile");
 
-        System.out.println("PASS: all 17 InAppPnkMakerJvmTest checks succeeded");
+        // 18. ensureRuntimeProfileKeys fills missing required keys on legacy draft game.tsv without overwriting existing ones
+        File legacyDir = new File(tmp, "legacy_profile/01008D4007A1E000");
+        legacyDir.mkdirs();
+        File legacyGameTsv = new File(legacyDir, "game.tsv");
+        Files.write(legacyGameTsv.toPath(), (
+                "title_id\t01008D4007A1E000\n"
+                + "name\tOutlast\n"
+                + "package\tv65536\n"
+                + "build\tv65536\t1.0.1\tmain=c3d46bb3c7059db1b2127371f6603ddd\n"
+                + "shader_versions\tv65536\n"
+                + "shader_groups\t/=romfs\n"
+                + "shader_note\tOutlast shaders\n").getBytes(StandardCharsets.UTF_8));
+        check(PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "fills missing keys on legacy draft");
+        check(!PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "idempotent once keys are present");
+
+        System.out.println("PASS: all 18 InAppPnkMakerJvmTest checks succeeded");
     }
 }
 """
@@ -330,6 +345,19 @@ class TestInAppPnkMaker(unittest.TestCase):
             )
             self.assertEqual(res_r.returncode, 0, f"java failed:\n{res_r.stdout}\n{res_r.stderr}")
             self.assertIn("PASS:", res_r.stdout)
+
+            # End-to-end contract: BOTH newly staged draft kits AND repaired legacy drafts must compile
+            # cleanly through real games/game.py + engine/peanuts/profile/gen_runtime_profile.py!
+            import sys
+            for p in (str(ROOT / "games"), str(ROOT / "engine/peanuts/profile")):
+                if p not in sys.path:
+                    sys.path.insert(0, p)
+            import game as gamepy
+            import gen_runtime_profile as grp
+            for rel_dir in ("draft_stage/dm/games/0100DE70085E8000", "legacy_profile/01008D4007A1E000"):
+                g = gamepy.Game(d / rel_dir)
+                prof_bytes = grp.build_profile_bytes(g, ["main", "rtld", "sdk", "subsdk0"])
+                self.assertGreater(len(prof_bytes), 1000, f"profile.bin too small for {rel_dir}")
 
     def test_dm_pack_overlay_isolation(self):
         """Extracts RUNNER from packer/android/dm_pack.c and verifies PNK_TOOL_OVERLAY_PATH is isolated per run."""
@@ -440,9 +468,44 @@ class TestInAppPnkMaker(unittest.TestCase):
             errs = missing_symbols(clean, own_targets)
             self.assertEqual(errs, [], f"Unresolved references in {path.name}:\n" + "\n".join(errs))
 
-        # 3. Mutation check: prove the verifier actually catches GpuHere.deviceModel()
+        # 3. Same-class bare method calls in PnkMakerUi.java (catches leftover removed helpers like copyLog(a))
+        JAVA_KEYWORDS = {
+            "if", "for", "while", "switch", "catch", "synchronized", "return",
+            "throw", "super", "this", "assert", "new", "try", "else", "do",
+            "case", "sizeof", "instanceof", "record", "yield",
+        }
+        OBJECT_METHODS = {"toString", "hashCode", "equals", "getClass", "notify", "notifyAll", "wait", "clone"}
+
+        def missing_same_class_calls(src_clean: str) -> list[str]:
+            # Strip method declarations themselves (return-type + name + '(' + ... + '{')
+            # and check remaining bare lowercase calls foo(...) not preceded by '.' or 'new '
+            declared = set(re.findall(
+                r"(?:(?:public|private|protected|static|final|synchronized|abstract|native|default)\s+)*"
+                r"(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_<>,.\[\]\s?]*?)\s+([a-z][A-Za-z0-9_]*)\s*\(",
+                src_clean,
+            ))
+            static_imports = set(re.findall(r"^\s*import\s+static\s+[A-Za-z0-9_.]+\.([A-Za-z0-9_]+)\s*;", src_clean, re.M))
+            missing = []
+            for m in re.finditer(r"(?<![.\w])([a-z][A-Za-z0-9_]*)\s*\(", src_clean):
+                sym = m.group(1)
+                if sym in JAVA_KEYWORDS or sym in OBJECT_METHODS or sym in declared or sym in static_imports:
+                    continue
+                # Ignore method declarations that happened to miss the regex above (followed by ){ or ) throws)
+                pos = m.start()
+                before = src_clean[max(0, pos - 40):pos]
+                if re.search(r"\bnew\s+$", before):
+                    continue
+                missing.append(f"undeclared same-class call {sym}()")
+            return sorted(set(missing))
+
+        same_cls_errs = missing_same_class_calls(ui_clean)
+        self.assertEqual(same_cls_errs, [], "Unresolved same-class calls in PnkMakerUi.java:\n" + "\n".join(same_cls_errs))
+
+        # 4. Mutation checks: prove the verifier catches BOTH cross-class and same-class mistakes
         bogus = missing_symbols("String d = GpuHere.deviceModel();", {"GpuHere": "dev.peanuts.app.GpuHere"})
         self.assertTrue(any("GpuHere.deviceModel()" in e for e in bogus), "verifier failed to catch bogus GpuHere.deviceModel()")
+        bogus_same = missing_same_class_calls(ui_clean + "\nvoid _mut() { copyLog(null); }\n")
+        self.assertTrue(any("copyLog()" in e for e in bogus_same), "verifier failed to catch removed same-class copyLog()")
 
 
 if __name__ == "__main__":

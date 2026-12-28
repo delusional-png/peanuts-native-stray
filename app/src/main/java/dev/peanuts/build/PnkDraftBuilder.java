@@ -238,14 +238,22 @@ public final class PnkDraftBuilder {
 
         StringBuilder game = new StringBuilder();
         game.append("title_id\t").append(spec.titleId).append('\n');
+        game.append("program_id\t").append(spec.titleId).append('\n');
         game.append("name\t").append(spec.name).append('\n');
         game.append("package\t").append(spec.buildTag).append('\n');
+        game.append("pad_layout\tfull\n");
+        game.append("modules\tmain rtld sdk subsdk0\n");
         if (spec.baseline > 0) {
             game.append("baseline\t").append(spec.baseline).append('\n');
         }
-        if (!spec.romfsMarker.isEmpty()) {
-            game.append("romfs_marker\t").append(spec.romfsMarker).append('\n');
-        }
+        game.append("romfs_marker\t").append(spec.romfsMarker).append('\n');
+        game.append("mem_reserve\t0x100000000\n");
+        game.append("mem_alias\t0x10000000\n");
+        game.append("mem_stack\t0x10000000\n");
+        game.append("app_pool\t0xCD500000\n");
+        game.append("sys_resource\t0x2000000\n");
+        game.append("address_space\t39\n");
+        game.append("mem_used\t0x4C00000\n");
         game.append("build\t").append(spec.buildTag)
                 .append('\t').append(spec.displayVersion)
                 .append("\tmain=").append(spec.mainBuildId);
@@ -309,6 +317,47 @@ public final class PnkDraftBuilder {
                 Files.write(new File(gameProfileDir, name).toPath(), Files.readAllBytes(src.toPath()));
             }
         }
+        return true;
+    }
+
+    /**
+     * Ensures {@code gameTsv} contains every key required by `games/game.py:header()` /
+     * `gen_runtime_profile.py profile-modules` so earlier draft kits finish `pack` cleanly on Retry
+     * without overwriting any keys already set by the kit.
+     */
+    public static boolean ensureRuntimeProfileKeys(File gameTsv, String titleId) throws IOException {
+        if (gameTsv == null || !gameTsv.isFile()) return false;
+        String id = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
+        String raw = new String(Files.readAllBytes(gameTsv.toPath()), StandardCharsets.UTF_8);
+        java.util.Set<String> present = new java.util.HashSet<>();
+        for (String line : raw.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty() || t.startsWith("#")) continue;
+            int tab = t.indexOf('\t');
+            present.add(tab >= 0 ? t.substring(0, tab).trim() : t);
+        }
+        String[][] defaults = new String[][] {
+                {"program_id", id},
+                {"modules", "main rtld sdk subsdk0"},
+                {"romfs_marker", ""},
+                {"mem_reserve", "0x100000000"},
+                {"mem_alias", "0x10000000"},
+                {"mem_stack", "0x10000000"},
+                {"app_pool", "0xCD500000"},
+                {"sys_resource", "0x2000000"},
+                {"address_space", "39"},
+                {"mem_used", "0x4C00000"},
+                {"pad_layout", "full"},
+        };
+        StringBuilder add = new StringBuilder();
+        for (String[] kv : defaults) {
+            if (!present.contains(kv[0])) {
+                add.append(kv[0]).append('\t').append(kv[1]).append('\n');
+            }
+        }
+        if (add.length() == 0) return false;
+        String prefix = raw.isEmpty() || raw.endsWith("\n") ? raw : (raw + "\n");
+        Files.write(gameTsv.toPath(), (prefix + add).getBytes(StandardCharsets.UTF_8));
         return true;
     }
 
