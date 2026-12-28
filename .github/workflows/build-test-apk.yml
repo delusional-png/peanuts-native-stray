@@ -77,6 +77,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Fast pipeline & symbol pre-checks
+        run: |
+          TESTS=()
+          for t in tests/test_inapp_pnk_maker.py tests/test_first_import.py tests/test_shader_readers.py tests/test_request_codes.py tests/test_split_digest_closure.py; do
+            [ -f "$t" ] && TESTS+=("$t")
+          done
+          if [ "${#TESTS[@]}" -gt 0 ]; then
+            echo "==> Running fast pre-checks: ${TESTS[*]}"
+            python3 -m unittest "${TESTS[@]}"
+          fi
+
       - name: Set up .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
