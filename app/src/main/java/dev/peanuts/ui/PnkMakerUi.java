@@ -25,7 +25,6 @@ import java.util.Locale;
 import java.util.Map;
 
 import dev.peanuts.app.BuildConfig;
-import dev.peanuts.app.GpuHere;
 import dev.peanuts.build.PnkDraftBuilder;
 import dev.peanuts.build.PnkNative;
 import dev.peanuts.build.PnkStore;
@@ -364,7 +363,7 @@ public final class PnkMakerUi {
         ToolOverlay.Info active = ToolOverlay.active(root);
         String toolsVer = active == null ? "built-in" : "overlay-" + active.version;
         String appVer = BuildConfig.VERSION_NAME;
-        String device = GpuHere.deviceModel();
+        String device = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
 
         String report = PnkDraftBuilder.missingSupportReport(
                 titleId, gameName, engineHint, shaderHint, appVer, toolsVer, Collections.emptyList());
