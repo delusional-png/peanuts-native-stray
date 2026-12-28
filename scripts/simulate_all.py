@@ -20,6 +20,7 @@ import ast
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -176,6 +177,40 @@ def check_overlay_zip(zip_path: Path) -> int:
     return 0
 
 
+def run_engine_c_checks() -> tuple[bool, float, str]:
+    """Compile & run fast native C engine invariants (NVN deferred pool bind + Vulkan buffer-texture copy wrap)."""
+    t0 = time.monotonic()
+    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+    # 1. Verify NVN SetTexturePool/SetSamplerPool guard against NULL command memory (UE3 first-frame crash).
+    nvn_rec = (ROOT / "engine/gfx/nvn/nvn_record.c").read_text(encoding="utf-8")
+    nvn_cmd = (ROOT / "engine/gfx/nvn/nvn_cmdmem.c").read_text(encoding="utf-8")
+    for fn in ("nvnCommandBufferSetTexturePool", "nvnCommandBufferSetSamplerPool"):
+        idx = nvn_rec.find(f"NVN({fn},")
+        if idx < 0:
+            return False, time.monotonic() - t0, f"Missing {fn} in engine/gfx/nvn/nvn_record.c"
+        body = nvn_rec[idx : idx + 320]
+        if "!o->cur" not in body:
+            return False, time.monotonic() - t0, f"{fn} lacks !o->cur guard (crashes when called before AddCommandMemory)"
+    if "pending_tex_pool" not in nvn_cmd or "pending_samp_pool" not in nvn_cmd:
+        return False, time.monotonic() - t0, "cmd_alloc_keep missing pending_tex_pool/pending_samp_pool flush"
+
+    # 2. Compile & run engine/host/tests/t_android_tbuf.c (1D -> 2D row-wrapped copy_bt + static buffer-texture logic).
+    tbuf_test = ROOT / "engine/host/tests/t_android_tbuf.c"
+    if cc and tbuf_test.is_file():
+        with tempfile.TemporaryDirectory() as td:
+            bin_path = Path(td) / "t_android_tbuf"
+            comp = subprocess.run(
+                [cc, "-O2", "-I", str(ROOT / "engine/gfx/vk_android"), str(tbuf_test), "-o", str(bin_path)],
+                capture_output=True, text=True,
+            )
+            if comp.returncode != 0:
+                return False, time.monotonic() - t0, f"t_android_tbuf.c compile failed:\n{comp.stderr[-400:]}"
+            run = subprocess.run([str(bin_path)], capture_output=True, text=True)
+            if run.returncode != 0:
+                return False, time.monotonic() - t0, f"t_android_tbuf.c failed:\n{run.stdout}\n{run.stderr}"
+    return True, time.monotonic() - t0, "C engine checks passed"
+
+
 def run_layer(key: str, verbose: bool) -> tuple[bool, float, str]:
     spec = LAYERS[key]
     existing = [t for t in spec["tests"] if (ROOT / t).is_file()]
@@ -186,11 +221,16 @@ def run_layer(key: str, verbose: bool) -> tuple[bool, float, str]:
     if verbose:
         cmd.append("-v")
     res = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+    if res.returncode != 0:
+        dt = time.monotonic() - t0
+        tail = "\n".join((res.stdout + "\n" + res.stderr).strip().splitlines()[-25:])
+        return False, dt, tail
+    if key == "engine":
+        c_ok, _, c_info = run_engine_c_checks()
+        if not c_ok:
+            return False, time.monotonic() - t0, c_info
     dt = time.monotonic() - t0
-    if res.returncode == 0:
-        return True, dt, f"{len(existing)} suites passed"
-    tail = "\n".join((res.stdout + "\n" + res.stderr).strip().splitlines()[-25:])
-    return False, dt, tail
+    return True, dt, f"{len(existing)} suites passed"
 
 
 def main() -> int:
