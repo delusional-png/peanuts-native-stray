@@ -515,6 +515,109 @@ class TestInAppPnkMaker(unittest.TestCase):
         bogus_same = missing_same_class_calls(ui_clean + "\nvoid _mut() { copyLog(null); }\n")
         self.assertTrue(any("copyLog()" in e for e in bogus_same), "verifier failed to catch removed same-class copyLog()")
 
+    def test_end_to_end_pack_simulation(self):
+        """Runs REAL scripts/pack_android.py --keep-code --in-process --own-profile against a PnkDraftBuilder profile."""
+        import os, sys
+        for p in (str(ROOT / "games"), str(ROOT / "packer"), str(ROOT / "scripts")):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import game as gamepy
+        import dmsh_chain
+        import pack_android
+
+        tid = "0100999988880000"
+        main_bid = "c3d46bb3c7059db1b2127371f6603ddd"
+        sdk_bid = "9f834fc45b7849a9472b28f7167698f1"
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            dump = d / "dump"
+            exefs = dump / "updates/65536/exefs"
+            romfs = dump / "updates/65536/romfs"
+            exefs.mkdir(parents=True)
+            romfs.mkdir(parents=True)
+
+            def fake_nso(bid_hex: str) -> bytes:
+                return b"NSO0" + (b"\x00" * (0x40 - 4)) + bytes.fromhex(bid_hex) + (b"\x00" * 0x40)
+
+            import struct
+            npdm = bytearray(0xA0)
+            npdm[0:4] = b"META"
+            npdm[0x0C] = 0x01  # 64-bit AArch64 flag
+            struct.pack_into("<II", npdm, 0x70, 0x80, 0x20)
+            npdm[0x80:0x84] = b"ACI0"
+            struct.pack_into("<Q", npdm, 0x90, int(tid, 16))
+            (exefs / "main.npdm").write_bytes(bytes(npdm))
+
+            for m, bid in (("main", main_bid), ("rtld", "11" * 16), ("sdk", sdk_bid), ("subsdk0", "22" * 16)):
+                (exefs / m).write_bytes(fake_nso(bid))
+
+            games_dir = d / "sim_games"
+            prof_dir = games_dir / tid
+            prof_dir.mkdir(parents=True)
+            (prof_dir / "game.tsv").write_text(
+                f"title_id\t{tid}\n"
+                f"program_id\t{tid}\n"
+                f"name\tSimGame\n"
+                f"package\tv65536\n"
+                f"pad_layout\tfull\n"
+                f"modules\tmain rtld sdk subsdk0\n"
+                f"romfs_marker\t\n"
+                f"mem_reserve\t0x100000000\n"
+                f"mem_alias\t0x10000000\n"
+                f"mem_stack\t0x10000000\n"
+                f"app_pool\t0xCD500000\n"
+                f"sys_resource\t0x2000000\n"
+                f"address_space\t39\n"
+                f"mem_used\t0x4C00000\n"
+                f"build\tv65536\t1.0.1\tmain={main_bid}\tsdk={sdk_bid}\n"
+                f"shader_versions\tv65536\n"
+                f"shader_groups\t/=romfs\n"
+                f"shader_note\tSimGame shaders (on-device kit)\n",
+                encoding="utf-8",
+            )
+            (prof_dir / "shader_map.tsv").write_text(
+                "# shader_key\tsource\n0000000000000001.bin\t0\t100\t1111222233334444\t/romfs/test.xxx#UE3LZ4@0\n",
+                encoding="utf-8",
+            )
+            (prof_dir / "shader_pairs.tsv").write_text("# vertex\tpixel\n1111222233334444\t5555666677778888\n", encoding="utf-8")
+            (prof_dir / "shader_facts.tsv").write_text("# key\tfacts\n", encoding="utf-8")
+            (prof_dir / "pso_pairs.tsv").write_text("# vertex\tpixel\n", encoding="utf-8")
+
+            out = d / "pack_out"
+            out.mkdir()
+            for m in ("main", "rtld", "sdk", "subsdk0"):
+                (out / f"{m}.patched.bin").write_bytes(b"\x00" * 64)
+                (out / f"{m}.fixups.tsv").write_text("", encoding="utf-8")
+                (out / f"{m}.android.key").write_text("dummykey\n", encoding="utf-8")
+
+            g = gamepy.Game(prof_dir)
+            vk_v = pack_android.vk_chain()
+            lib = d / "lib" / f"v-{vk_v}"
+            lib.mkdir(parents=True)
+            (lib / "dmsh_vk.lib").write_bytes(b"DMSH" + b"\x00" * 128)
+            dmsh_chain.write_stamp(str(lib), tid, dmsh_chain.inputs(g))
+
+            env = dict(os.environ, DM_GAME=tid, DM_GAMES_DIR=str(games_dir))
+            res = subprocess.run(
+                [
+                    sys.executable, str(ROOT / "scripts/pack_android.py"),
+                    str(dump), "--version", "65536",
+                    "--out", str(out),
+                    "--shader-cache", str(d / "lib"),
+                    "--keep-code", "-j", "1", "--in-process",
+                    "--made-by", "app 0.1-bringup", "--own-profile",
+                ],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, f"pack_android.py failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+            self.assertTrue((out / "profile.bin").is_file(), "pack_android.py did not write profile.bin")
+            self.assertTrue((out / "pack.tsv").is_file(), "pack_android.py did not write pack.tsv")
+            self.assertTrue((out / "shaders" / f"v-{vk_v}" / "dmsh_vk.lib").is_file(), "pack_android.py did not copy dmsh_vk.lib")
+            pack_tsv = (out / "pack.tsv").read_text(encoding="utf-8")
+            self.assertIn(f"title_id\t{tid}\n", pack_tsv)
+            self.assertIn("shaders\t", pack_tsv)
+
 
 if __name__ == "__main__":
     unittest.main()
