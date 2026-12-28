@@ -237,7 +237,7 @@ public class InAppPnkMakerJvmTest {
         check(adoptedPairs.contains("vs1\tps1"), "adopted shader_pairs.tsv content");
         check(!PnkDraftBuilder.adoptSplitTablesIfProvisional(splitDir, provProf), "does NOT overwrite already-populated profile");
 
-        // 18. ensureRuntimeProfileKeys fills missing required keys on legacy draft game.tsv without overwriting existing ones
+        // 18. ensureRuntimeProfileKeys fills missing required keys on legacy draft game.tsv and strips rtld from modules
         File legacyDir = new File(tmp, "legacy_profile/01008D4007A1E000");
         legacyDir.mkdirs();
         File legacyGameTsv = new File(legacyDir, "game.tsv");
@@ -245,12 +245,16 @@ public class InAppPnkMakerJvmTest {
                 "title_id\t01008D4007A1E000\n"
                 + "name\tOutlast\n"
                 + "package\tv65536\n"
+                + "modules\tmain rtld sdk subsdk0\n"
                 + "build\tv65536\t1.0.1\tmain=c3d46bb3c7059db1b2127371f6603ddd\n"
                 + "shader_versions\tv65536\n"
                 + "shader_groups\t/=romfs\n"
                 + "shader_note\tOutlast shaders\n").getBytes(StandardCharsets.UTF_8));
-        check(PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "fills missing keys on legacy draft");
-        check(!PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "idempotent once keys are present");
+        check(PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "fills missing keys and strips rtld on legacy draft");
+        String fixedLegacy = new String(Files.readAllBytes(legacyGameTsv.toPath()), StandardCharsets.UTF_8);
+        check(fixedLegacy.contains("modules\tmain subsdk0 sdk\n"), "reordered modules without rtld: " + fixedLegacy);
+        check(!fixedLegacy.contains("rtld"), "rtld must never remain in game.tsv");
+        check(!PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "idempotent once keys are present and rtld stripped");
 
         // 19. preserveSplitTables keeps the 4 tiny TSVs after split/ cleanup so Export & Retry-at-pack still work
         File savedTables = new File(tmp, "split_tables");
@@ -364,7 +368,10 @@ class TestInAppPnkMaker(unittest.TestCase):
             import gen_runtime_profile as grp
             for rel_dir in ("draft_stage/dm/games/0100DE70085E8000", "legacy_profile/01008D4007A1E000"):
                 g = gamepy.Game(d / rel_dir)
-                prof_bytes = grp.build_profile_bytes(g, ["main", "rtld", "sdk", "subsdk0"])
+                mods = g.words("modules")
+                self.assertNotIn("rtld", mods, f"rtld must never appear in modules for {rel_dir}: {mods}")
+                self.assertEqual(mods[-1], "sdk", f"sdk must be last in modules for {rel_dir}: {mods}")
+                prof_bytes = grp.build_profile_bytes(g, mods)
                 self.assertGreater(len(prof_bytes), 1000, f"profile.bin too small for {rel_dir}")
 
     def test_dm_pack_overlay_isolation(self):
@@ -561,7 +568,7 @@ class TestInAppPnkMaker(unittest.TestCase):
                 f"name\tSimGame\n"
                 f"package\tv65536\n"
                 f"pad_layout\tfull\n"
-                f"modules\tmain rtld sdk subsdk0\n"
+                f"modules\tmain subsdk0 sdk\n"
                 f"romfs_marker\t\n"
                 f"mem_reserve\t0x100000000\n"
                 f"mem_alias\t0x10000000\n"
@@ -586,7 +593,7 @@ class TestInAppPnkMaker(unittest.TestCase):
 
             out = d / "pack_out"
             out.mkdir()
-            for m in ("main", "rtld", "sdk", "subsdk0"):
+            for m in ("main", "subsdk0", "sdk"):
                 (out / f"{m}.patched.bin").write_bytes(b"\x00" * 64)
                 (out / f"{m}.fixups.tsv").write_text("", encoding="utf-8")
                 (out / f"{m}.android.key").write_text("dummykey\n", encoding="utf-8")
@@ -617,6 +624,8 @@ class TestInAppPnkMaker(unittest.TestCase):
             pack_tsv = (out / "pack.tsv").read_text(encoding="utf-8")
             self.assertIn(f"title_id\t{tid}\n", pack_tsv)
             self.assertIn("shaders\t", pack_tsv)
+            self.assertIn("modules\tmain subsdk0 sdk\n", pack_tsv)
+            self.assertNotIn("rtld", pack_tsv)
 
 
 if __name__ == "__main__":

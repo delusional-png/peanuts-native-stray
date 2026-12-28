@@ -242,7 +242,7 @@ public final class PnkDraftBuilder {
         game.append("name\t").append(spec.name).append('\n');
         game.append("package\t").append(spec.buildTag).append('\n');
         game.append("pad_layout\tfull\n");
-        game.append("modules\tmain rtld sdk subsdk0\n");
+        game.append("modules\tmain subsdk0 sdk\n");
         if (spec.baseline > 0) {
             game.append("baseline\t").append(spec.baseline).append('\n');
         }
@@ -342,23 +342,53 @@ public final class PnkDraftBuilder {
 
     /**
      * Ensures {@code gameTsv} contains every key required by `games/game.py:header()` /
-     * `gen_runtime_profile.py profile-modules` so earlier draft kits finish `pack` cleanly on Retry
-     * without overwriting any keys already set by the kit.
+     * `gen_runtime_profile.py profile-modules`, and strips `rtld` from any legacy `modules` row
+     * (`libnxhost.so` replaces Horizon's `rtld`, so loading `rtld` as a game module crashes during
+     * relocation with SEGV_ACCERR on `rtld`'s read-only segment).
      */
     public static boolean ensureRuntimeProfileKeys(File gameTsv, String titleId) throws IOException {
         if (gameTsv == null || !gameTsv.isFile()) return false;
         String id = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
         String raw = new String(Files.readAllBytes(gameTsv.toPath()), StandardCharsets.UTF_8);
         java.util.Set<String> present = new java.util.HashSet<>();
-        for (String line : raw.split("\n")) {
+        String[] lines = raw.split("\n", -1);
+        StringBuilder rewritten = new StringBuilder(raw.length());
+        boolean modified = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
             String t = line.trim();
-            if (t.isEmpty() || t.startsWith("#")) continue;
-            int tab = t.indexOf('\t');
-            present.add(tab >= 0 ? t.substring(0, tab).trim() : t);
+            if (!t.isEmpty() && !t.startsWith("#")) {
+                int tab = t.indexOf('\t');
+                String key = tab >= 0 ? t.substring(0, tab).trim() : t;
+                present.add(key);
+                if ("modules".equals(key) && tab >= 0) {
+                    String val = t.substring(tab + 1).trim();
+                    String[] toks = val.split("\\s+");
+                    boolean hasRtld = false;
+                    for (String tok : toks) {
+                        if ("rtld".equals(tok)) { hasRtld = true; break; }
+                    }
+                    if (hasRtld) {
+                        List<String> cleaned = new ArrayList<>();
+                        boolean hasSdk = false;
+                        for (String tok : toks) {
+                            if (tok.isEmpty() || "rtld".equals(tok)) continue;
+                            if ("sdk".equals(tok)) { hasSdk = true; continue; }
+                            if (!cleaned.contains(tok)) cleaned.add(tok);
+                        }
+                        if (hasSdk) cleaned.add("sdk");
+                        if (cleaned.isEmpty()) cleaned.add("main");
+                        line = "modules\t" + String.join(" ", cleaned);
+                        modified = true;
+                    }
+                }
+            }
+            if (i > 0) rewritten.append('\n');
+            rewritten.append(line);
         }
         String[][] defaults = new String[][] {
                 {"program_id", id},
-                {"modules", "main rtld sdk subsdk0"},
+                {"modules", "main subsdk0 sdk"},
                 {"romfs_marker", ""},
                 {"mem_reserve", "0x100000000"},
                 {"mem_alias", "0x10000000"},
@@ -375,9 +405,10 @@ public final class PnkDraftBuilder {
                 add.append(kv[0]).append('\t').append(kv[1]).append('\n');
             }
         }
-        if (add.length() == 0) return false;
-        String prefix = raw.isEmpty() || raw.endsWith("\n") ? raw : (raw + "\n");
-        Files.write(gameTsv.toPath(), (prefix + add).getBytes(StandardCharsets.UTF_8));
+        if (!modified && add.length() == 0) return false;
+        String base = rewritten.toString();
+        String out = add.length() == 0 ? base : ((base.isEmpty() || base.endsWith("\n") ? base : (base + "\n")) + add);
+        Files.write(gameTsv.toPath(), out.getBytes(StandardCharsets.UTF_8));
         return true;
     }
 
