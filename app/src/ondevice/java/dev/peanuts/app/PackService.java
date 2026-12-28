@@ -744,6 +744,16 @@ public final class PackService extends Service {
                 }
                 dev.peanuts.build.PnkStore.placeForPack(dev.peanuts.build.PnkStore.dir(this), PackNative.repo(), j.titleId(), fresh,
                         dev.peanuts.build.Kits.ownPatchesSha256(this, j.titleId()), buildSelector);
+                File placedProfDir = new File(new File(PackNative.repo(), "games"), j.titleId());
+                try {
+                    dev.peanuts.build.PnkDraftBuilder.ensureRuntimeProfileKeys(new File(placedProfDir, "game.tsv"), j.titleId());
+                    File prevSplit = new File(j.dir(), "split");
+                    if (!dev.peanuts.build.PnkDraftBuilder.adoptSplitTablesIfProvisional(prevSplit, placedProfDir)) {
+                        dev.peanuts.build.PnkDraftBuilder.adoptSplitTablesIfProvisional(new File(j.dir(), "split_tables"), placedProfDir);
+                    }
+                } catch (IOException e) {
+                    stepLog(j, "draft kit prepare: " + e.getMessage());
+                }
             }
             else dev.peanuts.build.PnkStore.unplace(PackNative.repo(), j.titleId(), fresh);
             // the kit this build uses, in the pack: a kit installed, updated or removed since makes the pack need a build (Kits.fix, Ondevice). "pending" until the
@@ -806,6 +816,7 @@ public final class PackService extends Service {
                 j.state("done", null, null);
                 // the split and the translation results are not needed once the library is in the pack
                 try {
+                    dev.peanuts.build.PnkDraftBuilder.preserveSplitTables(new File(j.dir(), "split"), new File(j.dir(), "split_tables"));
                     if (!dev.peanuts.build.ReuseCheck.due(getNoBackupFilesDir(), j.titleId())) Outputs.delete(new File(j.dir(), "split"));   // kept for the full check of the shaders this build kept (checkKept), which deletes it
                     else if (j.modArgs().isEmpty()) dev.peanuts.build.ReuseCheck.remember(getNoBackupFilesDir(), j.titleId(), j.file);   // the job it checks with, for every way a job ends (ReuseCheck.startAny); not a build with code mods, which runs no shaders step and keeps no split (found in review)
                 } catch (IOException e) {

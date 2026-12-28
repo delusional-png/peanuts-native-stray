@@ -321,6 +321,26 @@ public final class PnkDraftBuilder {
     }
 
     /**
+     * Copies the lightweight TSV split tables (without the large `pkg/` shader binaries) into
+     * {@code destDir} so Export completed `.pnk` kit and later pack retries still have them after
+     * `PackService` deletes `ondevice/split/`.
+     */
+    public static boolean preserveSplitTables(File splitDir, File destDir) throws IOException {
+        if (splitDir == null || destDir == null || !splitDir.isDirectory()) return false;
+        File splitMap = new File(splitDir, "shader_map.tsv");
+        if (isProvisionalShaderMap(splitMap)) return false;
+        Files.createDirectories(destDir.toPath());
+        String[] tables = new String[] {"shader_map.tsv", "shader_pairs.tsv", "shader_facts.tsv", "pso_pairs.tsv"};
+        for (String name : tables) {
+            File src = new File(splitDir, name);
+            if (src.isFile()) {
+                Files.write(new File(destDir, name).toPath(), Files.readAllBytes(src.toPath()));
+            }
+        }
+        return true;
+    }
+
+    /**
      * Ensures {@code gameTsv} contains every key required by `games/game.py:header()` /
      * `gen_runtime_profile.py profile-modules` so earlier draft kits finish `pack` cleanly on Retry
      * without overwriting any keys already set by the kit.

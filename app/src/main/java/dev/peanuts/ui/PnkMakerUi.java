@@ -176,20 +176,22 @@ public final class PnkMakerUi {
                 .show();
     }
 
-    /** Returns this game's verified `ondevice/split/shader_map.tsv` if a build has produced at least one shader row. */
+    /** Returns this game's verified `shader_map.tsv` from `ondevice/split/` or `ondevice/split_tables/`. */
     private static File findCompletedShaderMap(LibraryScanner.Title title) {
         if (title == null) return null;
         File work = title.workDir();
         if (work == null || !work.isDirectory()) return null;
-        File map = new File(work, "ondevice/split/shader_map.tsv");
-        if (!map.isFile() || map.length() == 0) return null;
-        try {
-            List<String> lines = Files.readAllLines(map.toPath(), StandardCharsets.UTF_8);
-            for (String line : lines) {
-                String t = line.trim();
-                if (!t.isEmpty() && !t.startsWith("#")) return map;
-            }
-        } catch (IOException ignored) {}
+        for (String rel : new String[] {"ondevice/split/shader_map.tsv", "ondevice/split_tables/shader_map.tsv"}) {
+            File map = new File(work, rel);
+            if (!map.isFile() || map.length() == 0) continue;
+            try {
+                List<String> lines = Files.readAllLines(map.toPath(), StandardCharsets.UTF_8);
+                for (String line : lines) {
+                    String t = line.trim();
+                    if (!t.isEmpty() && !t.startsWith("#")) return map;
+                }
+            } catch (IOException ignored) {}
+        }
         return null;
     }
 

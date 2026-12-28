@@ -252,7 +252,15 @@ public class InAppPnkMakerJvmTest {
         check(PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "fills missing keys on legacy draft");
         check(!PnkDraftBuilder.ensureRuntimeProfileKeys(legacyGameTsv, "01008D4007A1E000"), "idempotent once keys are present");
 
-        System.out.println("PASS: all 18 InAppPnkMakerJvmTest checks succeeded");
+        // 19. preserveSplitTables keeps the 4 tiny TSVs after split/ cleanup so Export & Retry-at-pack still work
+        File savedTables = new File(tmp, "split_tables");
+        check(PnkDraftBuilder.preserveSplitTables(splitDir, savedTables), "preserves split TSVs");
+        check(new File(savedTables, "shader_map.tsv").isFile(), "preserved shader_map.tsv");
+        check(new File(savedTables, "shader_pairs.tsv").isFile(), "preserved shader_pairs.tsv");
+        Files.write(new File(provProf, "shader_map.tsv").toPath(), "# shader_key\tsource\n".getBytes(StandardCharsets.UTF_8));
+        check(PnkDraftBuilder.adoptSplitTablesIfProvisional(savedTables, provProf), "re-adopts from split_tables after placeForPack");
+
+        System.out.println("PASS: all 19 InAppPnkMakerJvmTest checks succeeded");
     }
 }
 """
