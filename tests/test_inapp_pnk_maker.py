@@ -332,19 +332,22 @@ class TestInAppPnkMaker(unittest.TestCase):
             built.mkdir()
             ov.mkdir()
             (built / "demo_mod.py").write_text("VALUE = 'builtin'\n", encoding="utf-8")
+            (built / "romfs_stub.py").write_text("ROMFS = 'builtin_romfs'\n", encoding="utf-8")
             (ov / "demo_mod.py").write_text("VALUE = 'overlay'\n", encoding="utf-8")
             tool = built / "tool.py"
-            tool.write_text("import demo_mod; print(demo_mod.VALUE)\n", encoding="utf-8")
+            tool.write_text("import demo_mod, romfs_stub; print(demo_mod.VALUE, romfs_stub.ROMFS)\n", encoding="utf-8")
+            ov_tool = ov / "tool.py"
+            ov_tool.write_text("import demo_mod, romfs_stub; print('ov_script', demo_mod.VALUE, romfs_stub.ROMFS)\n", encoding="utf-8")
 
             log1 = d / "run1.log"
-            rc1 = ns["run"](str(tool), [], [f"PNK_TOOL_OVERLAY_PATH={ov}"], str(log1))
-            self.assertEqual(rc1, 0)
-            self.assertEqual(log1.read_text(encoding="utf-8").strip(), "overlay")
+            rc1 = ns["run"](str(ov_tool), [], [f"PNK_TOOL_OVERLAY_PATH={ov}", f"PNK_TOOL_FALLBACK_PATH={built}"], str(log1))
+            self.assertEqual(rc1, 0, log1.read_text(encoding="utf-8"))
+            self.assertEqual(log1.read_text(encoding="utf-8").strip(), "ov_script overlay builtin_romfs")
 
             log2 = d / "run2.log"
             rc2 = ns["run"](str(tool), [], [], str(log2))
-            self.assertEqual(rc2, 0)
-            self.assertEqual(log2.read_text(encoding="utf-8").strip(), "builtin")
+            self.assertEqual(rc2, 0, log2.read_text(encoding="utf-8"))
+            self.assertEqual(log2.read_text(encoding="utf-8").strip(), "builtin builtin_romfs")
 
     def test_java_symbol_references_exist(self):
         """Statically verifies cross-class calls/constants in our touched Java files against real declarations."""

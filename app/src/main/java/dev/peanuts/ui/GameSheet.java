@@ -1082,6 +1082,16 @@ public final class GameSheet {
                 + "without an app update.", null), keys(new String[] {"A", "Versions"}, yKey(), new String[] {"B", "Back"})));
         explain(((ViewGroup) rows.companion()).getChildAt(0), () -> show(start("companion", "companion", "Companion", "A page made for this game on the second screen while it plays: a map, stats, items.", null),
                 keys(new String[] {"A", "Versions"}, yKey(), new String[] {"B", "Back"})));
+        PUi.Setting pnkTools = new PUi.Setting(a, "", ".pnk kit & Tools",
+                building ? null : Haptics.on(Haptics.Word.TICK, v -> PnkMakerUi.open(a, title, this::afterPnkImported)))
+                .value("Create or export .pnk kit, tool overlay, maker log");
+        if (!building) pnkTools.chevron(a);
+        pnkTools.view.setEnabled(!building);
+        tile(pnkTools, "kit");
+        list.addView(pnkTools.view);
+        explain(pnkTools.view, () -> show(start("pnk-tools", "kit", ".pnk kit & Tools",
+                "Create or export an on-device .pnk kit, install or toggle a per-game tool overlay, or save the maker log.", null),
+                keys(building ? null : new String[] {"A", "Open"}, yKey(), new String[] {"B", "Back"})));
         if (companion == null || title.status == LibraryScanner.Status.READY) return;
         PUi.Setting with = new PUi.Setting(a, "", "Install the companion too", null).value(companionLine());   // not built yet: it goes beside the build
         with.toggle(a, installCompanion, (v, on) -> {

@@ -121,9 +121,21 @@ final class PackNative {
             ovTitle = PackEngine.ENV.get("PNK_TOOL_OVERLAY_TITLE");
         }
         File repo = new File(r, "repo");
-        File resolved = (ovRoot != null && !ovRoot.isEmpty() && ovTitle != null && !ovTitle.isEmpty())
+        boolean useOverlay = ovRoot != null && !ovRoot.isEmpty() && ovTitle != null && !ovTitle.isEmpty();
+        File resolved = useOverlay
                 ? dev.peanuts.build.ToolOverlay.resolveTool(new File(ovRoot), repo, tool, ovTitle)
                 : new File(repo, tool);
+        if (useOverlay) {
+            String fb = new File(repo, "packer").getPath() + File.pathSeparator
+                    + new File(repo, "packer/formats").getPath() + File.pathSeparator
+                    + new File(repo, "games").getPath() + File.pathSeparator
+                    + new File(repo, "scripts").getPath() + File.pathSeparator
+                    + new File(repo, "engine/peanuts/reuse").getPath();
+            String[] withFb = new String[env.length + 1];
+            System.arraycopy(env, 0, withFb, 0, env.length);
+            withFb[env.length] = "PNK_TOOL_FALLBACK_PATH=" + fb;
+            env = withFb;
+        }
         return run0(resolved.getPath(), argv, env, logPath);
     }
 

@@ -41,7 +41,10 @@ import dev.peanuts.importer.Native;
  */
 public final class PnkMakerUi {
     public static final int REQ_TOOL_OVERLAY = 98;
+    public static final int REQ_SAVE_MAKER_LOG = 99;
+    public static final int REQ_EXPORT_PNK = 109;
     private static Runnable afterOverlay;
+    private static File pendingExportPnk;
 
     private PnkMakerUi() {}
 
@@ -71,7 +74,7 @@ public final class PnkMakerUi {
         } catch (IOException ignored) {}
     }
 
-    /** Opens the Draft .pnk & Tools sheet for an unsupported game. */
+    /** Opens the .pnk kit & Tools sheet for any game (unsupported, imported, or built). */
     static void open(Activity a, LibraryScanner.Title title, Runnable onKitCreated) {
         if (title == null) return;
         Context app = a.getApplicationContext();
@@ -88,62 +91,174 @@ public final class PnkMakerUi {
                 ? "Revert tools (" + toolsLabel + ")"
                 : "Reset tools to built-in (" + toolsLabel + ")";
 
+        File completedMap = findCompletedShaderMap(title);
         List<String> itemList = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+
         itemList.add("Create .pnk kit");
+        actions.add(() -> {
+            if (active != null) {
+                try { ToolOverlay.enableForGame(root, title.titleId); } catch (IOException ignored) {}
+            }
+            createDraft(a, title, active, onKitCreated);
+        });
+
+        if (completedMap != null) {
+            itemList.add("Export completed .pnk kit…");
+            actions.add(() -> exportCompletedKit(a, title, active, completedMap));
+        }
+
         itemList.add(isolateLabel);
+        actions.add(() -> {
+            if (active == null) {
+                Toasts.makeText(a, "Install a tool overlay .zip first.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                if (enabledHere) {
+                    ToolOverlay.disableForGame(root, title.titleId);
+                    appendLog(app, "overlay disabled for " + title.titleId);
+                    Toasts.makeText(a, "This game now uses built-in APK tools.", Toast.LENGTH_SHORT).show();
+                } else {
+                    ToolOverlay.enableForGame(root, title.titleId);
+                    appendLog(app, "overlay enabled for " + title.titleId + " (" + active.version + ")");
+                    Toasts.makeText(a, "Tool overlay enabled only for this game.", Toast.LENGTH_SHORT).show();
+                }
+            } catch (IOException e) {
+                appendLog(app, "overlay toggle error for " + title.titleId + ": " + e.getMessage());
+                Toasts.makeText(a, "Could not save overlay preference.", Toast.LENGTH_SHORT).show();
+            }
+        });
+
         itemList.add("Install tool overlay (.zip)…");
+        actions.add(() -> pickToolOverlay(a, () -> open(a, title, onKitCreated)));
+
         itemList.add(revertLabel);
+        actions.add(() -> {
+            if (ToolOverlay.canRollback(root)) {
+                boolean ok = ToolOverlay.rollback(root);
+                appendLog(app, "overlay rollback ok=" + ok);
+                Toasts.makeText(a, ok ? "Reverted to previous tool overlay." : "Reset to built-in tools.", Toast.LENGTH_SHORT).show();
+            } else {
+                ToolOverlay.resetToBuiltIn(root);
+                appendLog(app, "overlay reset to built-in");
+                Toasts.makeText(a, "Using built-in APK tools.", Toast.LENGTH_SHORT).show();
+            }
+        });
+
         itemList.add("Report missing shader support");
-        boolean hasLog = logFile(app).isFile();
-        if (hasLog) itemList.add("View / copy maker log");
+        actions.add(() -> reportMissingShaders(a, title.titleId, title.name, "unknown", "not detected"));
+
+        if (logFile(app).isFile()) {
+            itemList.add("View / save maker log");
+            actions.add(() -> showLog(a));
+        }
 
         new Sheet(a)
-                .setTitle("Create .pnk kit & Tools")
+                .setTitle(".pnk kit & Tools")
                 .setItems(itemList.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) {
-                        if (active != null) {
-                            try { ToolOverlay.enableForGame(root, title.titleId); } catch (IOException ignored) {}
-                        }
-                        createDraft(a, title, active, onKitCreated);
-                    } else if (which == 1) {
-                        if (active == null) {
-                            Toasts.makeText(a, "Install a tool overlay .zip first.", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        try {
-                            if (enabledHere) {
-                                ToolOverlay.disableForGame(root, title.titleId);
-                                appendLog(app, "overlay disabled for " + title.titleId);
-                                Toasts.makeText(a, "This game now uses built-in APK tools.", Toast.LENGTH_SHORT).show();
-                            } else {
-                                ToolOverlay.enableForGame(root, title.titleId);
-                                appendLog(app, "overlay enabled for " + title.titleId + " (" + active.version + ")");
-                                Toasts.makeText(a, "Tool overlay enabled only for this game.", Toast.LENGTH_SHORT).show();
-                            }
-                        } catch (IOException e) {
-                            appendLog(app, "overlay toggle error for " + title.titleId + ": " + e.getMessage());
-                            Toasts.makeText(a, "Could not save overlay preference.", Toast.LENGTH_SHORT).show();
-                        }
-                    } else if (which == 2) {
-                        pickToolOverlay(a, () -> open(a, title, onKitCreated));
-                    } else if (which == 3) {
-                        if (ToolOverlay.canRollback(root)) {
-                            boolean ok = ToolOverlay.rollback(root);
-                            appendLog(app, "overlay rollback ok=" + ok);
-                            Toasts.makeText(a, ok ? "Reverted to previous tool overlay." : "Reset to built-in tools.", Toast.LENGTH_SHORT).show();
-                        } else {
-                            ToolOverlay.resetToBuiltIn(root);
-                            appendLog(app, "overlay reset to built-in");
-                            Toasts.makeText(a, "Using built-in APK tools.", Toast.LENGTH_SHORT).show();
-                        }
-                    } else if (which == 4) {
-                        reportMissingShaders(a, title.titleId, title.name, "unknown", "not detected");
-                    } else if (which == 5 && hasLog) {
-                        showLog(a);
-                    }
+                    if (which >= 0 && which < actions.size()) actions.get(which).run();
                 })
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    /** Returns this game's verified `ondevice/split/shader_map.tsv` if a build has produced at least one shader row. */
+    private static File findCompletedShaderMap(LibraryScanner.Title title) {
+        if (title == null) return null;
+        File work = title.workDir();
+        if (work == null || !work.isDirectory()) return null;
+        File map = new File(work, "ondevice/split/shader_map.tsv");
+        if (!map.isFile() || map.length() == 0) return null;
+        try {
+            List<String> lines = Files.readAllLines(map.toPath(), StandardCharsets.UTF_8);
+            for (String line : lines) {
+                String t = line.trim();
+                if (!t.isEmpty() && !t.startsWith("#")) return map;
+            }
+        } catch (IOException ignored) {}
+        return null;
+    }
+
+    /** Packs a shareable `.pnk` kit containing the verified `shader_map.tsv` from a completed build and opens Android's file saver. */
+    private static void exportCompletedKit(Activity a, LibraryScanner.Title title, ToolOverlay.Info active, File shaderMapFile) {
+        Context app = a.getApplicationContext();
+        File dumpDir = (title.launch != null && title.launch.isDirectory())
+                ? title.launch
+                : (title.base != null && title.base.file != null && title.base.file.isDirectory() ? title.base.file : null);
+        File pkgFile = (dumpDir == null && title.base != null && title.base.file != null && title.base.file.isFile())
+                ? title.base.file
+                : null;
+        if (dumpDir == null && pkgFile == null) {
+            Toasts.makeText(a, "Could not locate game files to read NSO build ID.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toasts.makeText(a, "Packing completed .pnk kit…", Toast.LENGTH_SHORT).show();
+        String toolsVer = active == null ? "built-in" : "overlay-" + active.version;
+        appendLog(app, "export completed .pnk start title=" + title.titleId + " shader_map=" + shaderMapFile.length() + "B");
+        new Thread(() -> {
+            File outPnk = null;
+            String err = null;
+            File tempExefs = null;
+            try {
+                String shaderMap = new String(Files.readAllBytes(shaderMapFile.toPath()), StandardCharsets.UTF_8);
+                File inspectRoot = dumpDir;
+                if (inspectRoot == null) {
+                    if (!ImporterPort.get().available() || !ImporterPort.ensureKeys(app)) {
+                        throw new PnkDraftBuilder.DraftException("keys", "prod.keys and NSP/XCI importer are required.");
+                    }
+                    List<String> inputs = new ArrayList<>();
+                    inputs.add(pkgFile.getPath());
+                    if (!title.updates.isEmpty() && title.updates.get(0).file != null && title.updates.get(0).file.isFile()) {
+                        String upPath = title.updates.get(0).file.getPath();
+                        if (!upPath.equals(pkgFile.getPath())) inputs.add(upPath);
+                    }
+                    tempExefs = new File(draftWorkDir(app), "export-exefs-" + title.titleId + "-" + System.nanoTime());
+                    tempExefs.mkdirs();
+                    int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
+                    if (rc != 0) throw new PnkDraftBuilder.DraftException("exefs", "Could not read ExeFS from package (rc=" + rc + ").");
+                    inspectRoot = tempExefs;
+                }
+                Map<String, String> ids = PnkDraftBuilder.readBuildIds(inspectRoot);
+                String mainId = ids.get("main");
+                if (mainId == null || mainId.isEmpty()) {
+                    throw new PnkDraftBuilder.DraftException("build_id", "Could not find a valid NSO0 exefs/main build ID.");
+                }
+                String displayName = (title.name == null || title.name.trim().isEmpty()) ? title.titleId : title.name;
+                PnkDraftBuilder.Spec spec = new PnkDraftBuilder.Spec(
+                        title.titleId, displayName, "0.1.0",
+                        String.valueOf(Math.max(0L, title.version())), "1.0.0",
+                        mainId, ids.getOrDefault("sdk", ""),
+                        "unknown", "", toolsVer, Collections.emptyList(), 3);
+                outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), shaderMap, PnkNative::pnkFromFolder);
+                appendLog(app, "export completed .pnk built title=" + title.titleId + " bytes=" + outPnk.length());
+            } catch (PnkDraftBuilder.DraftException | IOException | RuntimeException e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+                appendLog(app, "export completed .pnk failed title=" + title.titleId + ": " + err);
+            } finally {
+                if (tempExefs != null) deleteQuietly(tempExefs);
+            }
+            final File ready = outPnk;
+            final String failure = err;
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (failure != null || ready == null) {
+                    Toasts.makeText(a, "Could not pack completed .pnk: " + (failure == null ? "Unknown error" : failure), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                pendingExportPnk = ready;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/octet-stream")
+                        .putExtra(Intent.EXTRA_TITLE, title.titleId + "-completed.pnk");
+                try {
+                    a.startActivityForResult(i, REQ_EXPORT_PNK);
+                } catch (android.content.ActivityNotFoundException e) {
+                    pendingExportPnk = null;
+                    Toasts.makeText(a, "This device has no file saver.", Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "export-pnk-kit").start();
     }
 
     private static void showLog(Activity a) {
@@ -158,7 +273,7 @@ public final class PnkMakerUi {
             new Sheet(a)
                     .setTitle("Maker log")
                     .setMessage(preview)
-                    .setPositiveButton("Copy full log", (d, w) -> copyLog(a))
+                    .setPositiveButton("Save log…", (d, w) -> saveLog(a))
                     .setNegativeButton("Close", null)
                     .show();
         } catch (IOException e) {
@@ -166,19 +281,21 @@ public final class PnkMakerUi {
         }
     }
 
-    private static void copyLog(Activity a) {
+    private static void saveLog(Activity a) {
+        File f = logFile(a.getApplicationContext());
+        if (!f.isFile()) {
+            Toasts.makeText(a, "No maker log yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, "peanuts-maker-log-" + ts + ".txt");
         try {
-            File f = logFile(a.getApplicationContext());
-            if (!f.isFile()) {
-                Toasts.makeText(a, "No maker log yet.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Peanuts maker log", text));
-            Toasts.makeText(a, "Copied maker log to clipboard.", Toast.LENGTH_SHORT).show();
-        } catch (IOException e) {
-            Toasts.makeText(a, "Could not read maker log.", Toast.LENGTH_SHORT).show();
+            a.startActivityForResult(i, REQ_SAVE_MAKER_LOG);
+        } catch (android.content.ActivityNotFoundException e) {
+            Toasts.makeText(a, "This device has no file saver.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -197,8 +314,62 @@ public final class PnkMakerUi {
         }
     }
 
-    /** Handles `REQ_TOOL_OVERLAY` from `LibrarySettings.result`. */
+    /** Handles `REQ_TOOL_OVERLAY`, `REQ_SAVE_MAKER_LOG`, and `REQ_EXPORT_PNK` from `LibrarySettings.result`. */
     public static boolean result(Activity a, int request, int result, Intent data) {
+        if (request == REQ_EXPORT_PNK) {
+            File src = pendingExportPnk;
+            pendingExportPnk = null;
+            if (result != Activity.RESULT_OK || data == null || data.getData() == null || src == null || !src.isFile()) return true;
+            Uri uri = data.getData();
+            Context app = a.getApplicationContext();
+            new Thread(() -> {
+                String msg;
+                try {
+                    byte[] bytes = Files.readAllBytes(src.toPath());
+                    try (OutputStream out = app.getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IOException("Could not open destination file.");
+                        out.write(bytes);
+                    }
+                    appendLog(app, "export completed .pnk saved bytes=" + bytes.length);
+                    msg = "Saved completed .pnk kit.";
+                } catch (IOException | SecurityException e) {
+                    appendLog(app, "export completed .pnk save error: " + e.getMessage());
+                    msg = "Could not save .pnk kit: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+                }
+                final String text = msg;
+                a.runOnUiThread(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                    Toasts.makeText(a, text, Toast.LENGTH_LONG).show();
+                });
+            }, "export-pnk-save").start();
+            return true;
+        }
+        if (request == REQ_SAVE_MAKER_LOG) {
+            if (result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
+            Uri uri = data.getData();
+            Context app = a.getApplicationContext();
+            new Thread(() -> {
+                String msg;
+                try {
+                    File f = logFile(app);
+                    if (!f.isFile()) throw new IOException("No maker log yet.");
+                    byte[] bytes = Files.readAllBytes(f.toPath());
+                    try (OutputStream out = app.getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IOException("Could not open destination file.");
+                        out.write(bytes);
+                    }
+                    msg = "Saved maker log.";
+                } catch (IOException | SecurityException e) {
+                    msg = "Could not save maker log: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+                }
+                final String text = msg;
+                a.runOnUiThread(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                    Toasts.makeText(a, text, Toast.LENGTH_LONG).show();
+                });
+            }, "maker-log-save").start();
+            return true;
+        }
         if (request != REQ_TOOL_OVERLAY) return false;
         Runnable then = afterOverlay;
         afterOverlay = null;
@@ -361,7 +532,7 @@ public final class PnkMakerUi {
                             .setMessage(failure == null ? "Unknown error." : failure)
                             .setPositiveButton("Report missing support", (d, w) ->
                                     reportMissingShaders(a, title.titleId, title.name, "unknown", failure == null ? "pnk kit build failed" : failure))
-                            .setNeutralButton("Copy log", (d, w) -> copyLog(a))
+                            .setNeutralButton("Save log…", (d, w) -> saveLog(a))
                             .setNegativeButton("Close", null)
                             .show();
                     return;
