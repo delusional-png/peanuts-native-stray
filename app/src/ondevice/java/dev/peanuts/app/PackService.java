@@ -1495,6 +1495,7 @@ public final class PackService extends Service {
 
         PackEngine.setenv("DM_SPLIT_DIRECT", "1");   // a targeted file whose map sources name their containers (#BNSH@ / #BAHS@ / #IDRK@ offsets) is read at those containers only, not whole //
         PackEngine.setenv("DM_PACKER_COMMIT", BuildConfig.NX_COMMIT);   // pack.tsv's packer: no repository on the phone to ask
+        PackEngine.setenv("DM_HOST_CAPS", "nvn_defer_pool_bind,vk_tbuf_copy_bt_wrap");   // Gate 2 preflight: host engine capabilities in this APK
         PackEngine.setenv("NX_PACK_WORK", od.getPath());
         PackEngine.setenv("NX_PACK_VERSION", v);
         PackEngine.setenv("TMPDIR", getCacheDir().getPath());

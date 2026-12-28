@@ -36,6 +36,7 @@ LAYERS = {
         "risk": "Broken .pnk kits, rtld/module boot crashes, Retry table loss, or profile.bin schema errors",
         "paths": ("app/src/main/java/dev/peanuts/build/", "app/src/ondevice/", "scripts/pack_android.py", "engine/peanuts/profile/", "tests/test_pnk"),
         "tests": [
+            "tests/test_preflight_check.py",
             "tests/test_pnk_to_boot_sim.py",
             "tests/test_inapp_pnk_maker.py",
             "tests/test_pnk_importer.py",
@@ -238,11 +239,21 @@ def main() -> int:
     ap.add_argument("--full", action="store_true", help="Run all 5 simulation layers")
     ap.add_argument("--layer", action="append", choices=list(LAYERS.keys()), help="Run specific layer(s)")
     ap.add_argument("--check-overlay", type=Path, help="Preflight-check a tool overlay .zip before deploying")
+    ap.add_argument("--check-game", type=Path, help="Run Two-Gate preflight handshake on a game dump folder")
+    ap.add_argument("--profile", type=Path, help="Profile folder (with game.tsv) for --check-game")
+    ap.add_argument("--repair", action="store_true", help="Auto-repair all Gate 1 issues during --check-game")
     ap.add_argument("-v", "--verbose", action="store_true", help="Verbose unittest output")
     args = ap.parse_args()
 
     if args.check_overlay:
         return check_overlay_zip(args.check_overlay)
+    if args.check_game:
+        cmd = [sys.executable, str(ROOT / "packer/preflight_check.py"), "--dump", str(args.check_game)]
+        if args.profile:
+            cmd += ["--profile", str(args.profile)]
+        if args.repair:
+            cmd.append("--repair")
+        return subprocess.call(cmd, cwd=str(ROOT))
 
     layers = select_layers(args.layer, args.full)
     print(f"==> Peanuts Native Preflight Simulator ({len(layers)} layer(s): {', '.join(layers)})")

@@ -612,7 +612,7 @@ public final class PnkDraftBuilder {
         if (workDir != null && workDir.isDirectory()) {
             File logsDir = new File(workDir, "ondevice/logs");
             if (logsDir.isDirectory()) {
-                for (String step : new String[] {"pack", "shaders", "rewrite", "split"}) {
+                for (String step : new String[] {"preflight", "pack", "shaders", "rewrite", "split"}) {
                     File f = new File(logsDir, step + ".log");
                     if (f.isFile() && f.length() > 0 && f.lastModified() >= bestTime) {
                         String hit = extractErrorLine(f);
