@@ -91,11 +91,24 @@ public final class PnkMakerUi {
                 ? "Revert tools (" + toolsLabel + ")"
                 : "Reset tools to built-in (" + toolsLabel + ")";
 
+        File existingPnk = new File(draftWorkDir(app), title.titleId + "-0.1.0.draft.pnk");
+        boolean hasCreatedPnk = existingPnk.isFile() && existingPnk.length() > 0;
         File completedMap = findCompletedShaderMap(title);
         List<String> itemList = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
 
-        itemList.add("Create .pnk kit");
+        if (hasCreatedPnk) {
+            itemList.add("Import created .pnk kit");
+            actions.add(() -> {
+                appendLog(app, "import existing .pnk kit started title=" + title.titleId + " file=" + existingPnk.getName());
+                KitFile.take(a, Uri.fromFile(existingPnk), () -> {
+                    appendLog(app, "import existing .pnk kit completed title=" + title.titleId);
+                    if (onKitCreated != null) onKitCreated.run();
+                });
+            });
+        }
+
+        itemList.add(hasCreatedPnk ? "Recreate .pnk kit" : "Create .pnk kit");
         actions.add(() -> {
             if (active != null) {
                 try { ToolOverlay.enableForGame(root, title.titleId); } catch (IOException ignored) {}
@@ -549,7 +562,7 @@ public final class PnkMakerUi {
                                 if (onKitCreated != null) onKitCreated.run();
                             });
                         })
-                        .setNeutralButton("Copy log", (d, w) -> copyLog(a))
+                        .setNeutralButton("Save log…", (d, w) -> saveLog(a))
                         .setNegativeButton("Close", null)
                         .show();
             });
