@@ -28,6 +28,19 @@ int main(void) {
     assert(vkdi_expanded_count(2, 4) == 5);
     assert(vkdi_expanded_count(2, UINT32_MAX - 1) == UINT32_MAX);
     assert(!vkdi_expanded_count(2, UINT32_MAX));
+    // CPU-read indirect expanded draws: reject stale float / poison counts before allocating scratch.
+    assert(!vkdi_ind_expand_sane(1, 0, 1));
+    assert(!vkdi_ind_expand_sane(1, 4, 0));
+    assert(!vkdi_ind_expand_sane(1, 3, 1));
+    assert(vkdi_ind_expand_sane(1, 4, 1));
+    assert(vkdi_ind_expand_sane(1, 127, 127));
+    assert(vkdi_ind_expand_sane(2, 4, 1));
+    assert(!vkdi_ind_expand_sane(1, 0x3f800000u, 1));          // stale 1.0f (~6.39 GB scratch)
+    assert(!vkdi_ind_expand_sane(1, 0xababababu, 0xababababu)); // uninitialized poison pattern
+    assert(!vkdi_ind_expand_sane(1, 4, 0x3f800000u));          // huge instance count
+    assert(!vkdi_ind_expand_sane(1, VKDI_IND_EXPAND_MAX_VERTS + 4, 1));
+    assert(!vkdi_ind_expand_sane(1, 4, VKDI_IND_EXPAND_MAX_INST + 1));
+    assert(!vkdi_ind_expand_sane(1, VKDI_IND_EXPAND_MAX_VERTS, VKDI_IND_EXPAND_MAX_INST));
     puts("t_android_draw_range: ok");
     return 0;
 }

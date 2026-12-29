@@ -3087,9 +3087,15 @@ DRAW_STEP int draw_topology(draw_st *c) {
     // Quads or a line loop drawn indirectly: the indices are made on the CPU (below), so the record is read there too, as the game wrote it before the submission (one the GPU
     // writes in this same submission reads stale: logged once). Fire Emblem: Three Houses' KTGL 2D path draws some frames this way; the draws were skipped
     if (expand && ind) {
-        uint32_t r[5] = {0};
-        if (!cpu_read(ind, r, di ? 20 : 16)) SKIP("indirect draw of quads or a line loop: its record at %#llx is not readable: skipped", (unsigned long long)ind);
-        if (!r[0] || !r[1]) return 0;   // indirect arguments have no implicit instance   // bounded draw ranges
+        uint32_t r[5] = {0}; size_t rsz = di ? 20 : 16;
+        if (!(vka_cpu_read_gpu(ind, rsz, r) ? 1 : !plat_mem_read(ind, r, rsz)))
+            SKIP("indirect draw of quads or a line loop: its record at %#llx is not readable: skipped", (unsigned long long)ind);
+        if (vka_tex_gw_has() && !vka_tex_gw_overlay(ind, rsz, r))
+            SKIP("indirect draw of quads or a line loop: record at %#llx has a pending GPU write: skipped", (unsigned long long)ind);
+        if (UB.q.n) ub_apply(ind, r, rsz);
+        if (!r[0] || !r[1] || (expand == 1 && r[0] < 4)) return 0;   // indirect arguments have no implicit instance   // bounded draw ranges
+        if (!vkdi_ind_expand_sane(expand, r[0], r[1]))
+            SKIP("indirect draw of quads or a line loop has implausible CPU-read counts (%u vertices, %u instances): skipped", r[0], r[1]);
         inst = r[1];
         VRED_ONCE("indirect draws of quads or a line loop read their record on the CPU at replay (first: %u vertices, %u instances)", r[0], r[1]);
         if (dw) { *dwc = *dw; dwc->count = (int32_t)r[0]; dwc->instances = (int32_t)r[1]; dwc->first = (int32_t)r[2]; dwc->base_instance = (int32_t)r[3]; dwc->ind = 0; dw = dwc; }
