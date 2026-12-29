@@ -1208,3 +1208,9 @@ pause-native-wait: $(B)/t_pause_native_wait
 peanuts-host: pause-native-wait
 $(B)/t_pause_native_wait: t_pause_native_wait.c ../hle_thread.c ../hle_oe.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_pause_native_wait.c -lpthread -lm
+.PHONY: loader-text-prot
+loader-text-prot: $(B)/t_loader_text_prot
+	$(B)/t_loader_text_prot
+peanuts-host: loader-text-prot
+$(B)/t_loader_text_prot: t_loader_text_prot.c ../loader_text_prot.h | $(B)
+	$(CLANG) -std=c11 -O1 -g -Wall -Wextra -Werror -I.. -o $@ t_loader_text_prot.c
