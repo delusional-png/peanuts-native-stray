@@ -28,17 +28,13 @@ The goal of this fork is to let you bring up, test, and package **unsupported Sw
 - **Per-Game Isolated Tool Overlays (`.zip`)**: Load custom shader extractors or format fixes via `PNK_TOOL_FALLBACK_PATH` strictly for the specific Title IDs you enable them on, without affecting any other game or recompiling the APK.
 - **Two-Gate All-At-Once Preflight (`packer/preflight_check.py`)**: Checks and auto-repairs `.pnk` / `game.tsv` / ExeFS / `pack.tsv` gaps and fingerprints RomFS/ExeFS containers & codecs against live readers before starting a long build, paired with 6-category auto-classified build and boot diagnostics.
 
-### Experimental Engine & Shader Fixes Included
-- **Unreal Engine 3 (Outlast 1 & Outlast 2)**:
-  - UE3 LZ4-compressed NVN shader extraction (including 512 KB / 1 MB compressed chunks, headerless `0x0c 0x05` compute shaders, and `#UE3LZ4@` direct-scan support).
-  - Deferred NVN `SetTexturePool` / `SetSamplerPool` when pools are bound before command memory is added.
-  - Vulkan 1D → 2D row-wrapped buffer-texture copies in `copy_bt` for large buffer textures.
-  - `movie::SetAllocator` host OOM fallback and `nv::SetGraphicsAllocator` SDK forwarding so movie-heavy titles don't exhaust fixed movie or bootstrap heaps.
-- **Unreal Engine 4 (Grounded `01006F301AE9C000`)**:
-  - Offline retail `lp1` FQDN substitution for `nn::nsd::Resolve` and `nn::nsd::ResolveEx`.
-  - Offline virtual `AF_INET` UDP socket creation before LDN init plus `127.0.0.1` loopback bind support.
-  - Raised bindless storage-image descriptor table cap from 65,536 to 1,048,576 (still bounded by device Vulkan limits).
-  - Per-game runtime defaults for Grounded (`DM_MEM_FILEBACK=0`, `DM_VK_PLACE_SHADER_POOLS=1`, `DM_VK_GIVEBACK_ASYNC=1`, `DM_VK_DEFER_FREE=1`, `DM_VK_NO_OCCLUSION=1`), overridable in Game Settings / Extra environment.
+### Currently Added Games
+
+| Game | Title ID | Version / Update | Status |
+| :--- | :--- | :--- | :--- |
+| **Outlast: Bundle of Terror** | `01008D4007A1E000` | Update `1.0.1` (`v65536`) | **Playable** |
+| **Outlast 2** | `0100DE70085E8000` | `1.0.0` (`v0`) | **Playable** |
+| **Grounded** | `01006F301AE9C000` | Update `1.0.0` (`v11`) | **Playable** |
 
 ---
 
