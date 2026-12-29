@@ -13,10 +13,14 @@
   <img alt="base" src="https://img.shields.io/badge/base-Peanuts%20Native%200.2.3--dev-brightgreen">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%2013%2B-green">
+  <a href="https://discord.gg/pd3ETevFWq"><img alt="Discord" src="https://img.shields.io/badge/Discord-PNK%20Maker%20%26%20ShellKit-5865F2?logo=discord&logoColor=white"></a>
 </p>
 
 > [!WARNING]
 > **Experimental Preview Fork:** This is an unofficial, experimental fork of [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native) actively developed on the [`feat/inapp-pnk-maker`](https://github.com/delusional-png/peanuts-native-stray/tree/feat/inapp-pnk-maker) branch. Expect rough edges, breaking changes, and preview-only features. Pre-release APKs are published on the [Releases page](https://github.com/delusional-png/peanuts-native-stray/releases). For the official stable releases, see [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native/releases). Not affiliated with Nintendo.
+
+
+> **Community & Bug Reports:** Join the **[PNK Maker & ShellKit Discord](https://discord.gg/pd3ETevFWq)** for fork game compatibility reports, bug reports, and clean `.pnk` profiles *(strictly no ROMs, game dumps, or keys; official upstream Peanuts Native Discord is linked further below)*.
 
 ## Experimental Vision & Fork Changes
 
