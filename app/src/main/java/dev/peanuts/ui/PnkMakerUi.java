@@ -252,6 +252,10 @@ public final class PnkMakerUi {
         return null;
     }
 
+    private static boolean isNupFile(File file) {
+        return file != null && !file.isDirectory() && file.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
+    }
+
     /** Packs a shareable `.pnk` kit containing the verified `shader_map.tsv` from a completed build and opens Android's file saver. */
     private static void exportCompletedKit(Activity a, LibraryScanner.Title title, ToolOverlay.Info active, File shaderMapFile) {
         Context app = a.getApplicationContext();
@@ -259,7 +263,7 @@ public final class PnkMakerUi {
         File dumpDir = (title.launch != null && title.launch.isDirectory())
                 ? title.launch
                 : (title.base != null && title.base.file != null && title.base.file.isDirectory() ? title.base.file : null);
-        File pkgFile = (dumpDir == null && title.base != null && PnkDraftBuilder.isPackageFile(title.base.file))
+        File pkgFile = (dumpDir == null && title.base != null && (PnkDraftBuilder.isPackageFile(title.base.file) || isNupFile(title.base.file)))
                 ? title.base.file
                 : null;
         if ((workDir == null || !workDir.isDirectory()) && dumpDir == null && pkgFile == null) {
@@ -293,22 +297,30 @@ public final class PnkMakerUi {
                 if (!ids.containsKey("main")) {
                     File inspectRoot = dumpDir;
                     if (inspectRoot == null) {
-                        if (!ImporterPort.get().available() || !ImporterPort.ensureKeys(app)) {
-                            throw new PnkDraftBuilder.DraftException("keys", "prod.keys and NSP/XCI importer are required.");
-                        }
+                        boolean baseIsNup = pkgFile != null && pkgFile.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
                         List<String> inputs = new ArrayList<>();
-                        if (pkgFile != null) inputs.add(pkgFile.getPath());
+                        if (pkgFile != null && !baseIsNup && PnkDraftBuilder.isPackageFile(pkgFile)) inputs.add(pkgFile.getPath());
                         if (!title.updates.isEmpty() && PnkDraftBuilder.isPackageFile(title.updates.get(0).file)) {
                             String upPath = title.updates.get(0).file.getPath();
                             if (!inputs.contains(upPath)) inputs.add(upPath);
                         }
-                        if (inputs.isEmpty()) {
-                            throw new PnkDraftBuilder.DraftException("exefs", "Could not find built game.tsv or NSP/XCI package to read NSO build ID.");
-                        }
                         tempExefs = new File(draftWorkDir(app), "export-exefs-" + title.titleId + "-" + System.nanoTime());
                         tempExefs.mkdirs();
-                        int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
-                        if (rc != 0) throw new PnkDraftBuilder.DraftException("exefs", "Could not read ExeFS from package (rc=" + rc + ").");
+                        if (!inputs.isEmpty()) {
+                            if (!ImporterPort.get().available() || !ImporterPort.ensureKeys(app)) {
+                                throw new PnkDraftBuilder.DraftException("keys", "prod.keys and NSP/XCI importer are required.");
+                            }
+                            int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
+                            if (rc != 0 && !(baseIsNup && dev.peanuts.app.Nup.extractExefsHeaders(pkgFile, tempExefs))) {
+                                throw new PnkDraftBuilder.DraftException("exefs", "Could not read ExeFS from package (rc=" + rc + ").");
+                            }
+                        } else if (baseIsNup) {
+                            if (!dev.peanuts.app.Nup.extractExefsHeaders(pkgFile, tempExefs)) {
+                                throw new PnkDraftBuilder.DraftException("exefs", "Could not read ExeFS from .nup file.");
+                            }
+                        } else {
+                            throw new PnkDraftBuilder.DraftException("exefs", "Could not find built game.tsv or NSP/XCI/.nup package to read NSO build ID.");
+                        }
                         inspectRoot = tempExefs;
                     }
                     ids = PnkDraftBuilder.readBuildIds(inspectRoot);
@@ -528,7 +540,8 @@ public final class PnkMakerUi {
         File dumpDir = (title.launch != null && title.launch.isDirectory())
                 ? title.launch
                 : (title.base != null && title.base.file != null && title.base.file.isDirectory() ? title.base.file : null);
-        File pkgFile = (dumpDir == null && title.base != null && title.base.file != null && title.base.file.isFile())
+        File pkgFile = (dumpDir == null && title.base != null && title.base.file != null
+                && (title.base.file.isFile() || isNupFile(title.base.file)))
                 ? title.base.file
                 : null;
 
@@ -557,31 +570,49 @@ public final class PnkMakerUi {
             try {
                 File inspectRoot = dumpDir;
                 if (inspectRoot == null) {
-                    if (!ImporterPort.get().available()) {
-                        throw new PnkDraftBuilder.DraftException("importer",
-                                "This build does not include the NSP/XCI importer. Extract exefs/main to a folder or use a build with the importer.");
-                    }
-                    if (!ImporterPort.ensureKeys(app)) {
-                        throw new PnkDraftBuilder.DraftException("keys",
-                                "prod.keys is required to read NSO build IDs from an NSP/XCI package. Add prod.keys in Settings › Library.");
-                    }
+                    boolean baseIsNup = pkgFile != null && pkgFile.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
                     List<String> inputs = new ArrayList<>();
-                    inputs.add(pkgFile.getPath());
-                    if (!title.updates.isEmpty() && title.updates.get(0).file != null && title.updates.get(0).file.isFile()) {
+                    if (pkgFile != null && !baseIsNup && PnkDraftBuilder.isPackageFile(pkgFile)) {
+                        inputs.add(pkgFile.getPath());
+                    }
+                    if (!title.updates.isEmpty() && title.updates.get(0).file != null && PnkDraftBuilder.isPackageFile(title.updates.get(0).file)) {
                         String upPath = title.updates.get(0).file.getPath();
-                        if (!upPath.equals(pkgFile.getPath())) inputs.add(upPath);
+                        if (!inputs.contains(upPath)) inputs.add(upPath);
                     }
                     tempExefs = new File(draftWorkDir(app), "exefs-" + title.titleId + "-" + System.nanoTime());
                     tempExefs.mkdirs();
                     long tExefs = System.currentTimeMillis();
-                    appendLog(app, "extractExefs start title=" + title.titleId + " inputs=" + inputs.size());
-                    int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
-                    if (rc != 0) {
-                        String detail = Native.lastError();
-                        throw new PnkDraftBuilder.DraftException("exefs",
-                                "Could not read ExeFS from package (rc=" + rc + (detail != null && !detail.isEmpty() ? ": " + detail : "") + ").");
+                    if (!inputs.isEmpty()) {
+                        if (!ImporterPort.get().available()) {
+                            throw new PnkDraftBuilder.DraftException("importer",
+                                    "This build does not include the NSP/XCI importer. Extract exefs/main to a folder or use a build with the importer.");
+                        }
+                        if (!ImporterPort.ensureKeys(app)) {
+                            throw new PnkDraftBuilder.DraftException("keys",
+                                    "prod.keys is required to read NSO build IDs from an NSP/XCI package. Add prod.keys in Settings › Library.");
+                        }
+                        appendLog(app, "extractExefs start title=" + title.titleId + " inputs=" + inputs.size());
+                        int rc = Native.extractExefs(tempExefs.getPath(), inputs.toArray(new String[0]), title.titleId, (step, done, total) -> {});
+                        if (rc != 0) {
+                            if (baseIsNup && dev.peanuts.app.Nup.extractExefsHeaders(pkgFile, tempExefs)) {
+                                appendLog(app, "extractExefs fell back to .nup headers title=" + title.titleId + " elapsed=" + (System.currentTimeMillis() - tExefs) + "ms");
+                            } else {
+                                String detail = Native.lastError();
+                                throw new PnkDraftBuilder.DraftException("exefs",
+                                        "Could not read ExeFS from package (rc=" + rc + (detail != null && !detail.isEmpty() ? ": " + detail : "") + ").");
+                            }
+                        } else {
+                            appendLog(app, "extractExefs ok title=" + title.titleId + " elapsed=" + (System.currentTimeMillis() - tExefs) + "ms");
+                        }
+                    } else if (baseIsNup) {
+                        appendLog(app, "extractExefs .nup start title=" + title.titleId);
+                        if (!dev.peanuts.app.Nup.extractExefsHeaders(pkgFile, tempExefs)) {
+                            throw new PnkDraftBuilder.DraftException("exefs", "Could not read ExeFS from .nup file.");
+                        }
+                        appendLog(app, "extractExefs .nup ok title=" + title.titleId + " elapsed=" + (System.currentTimeMillis() - tExefs) + "ms");
+                    } else {
+                        throw new PnkDraftBuilder.DraftException("exefs", "Unsupported game file format for .pnk creation.");
                     }
-                    appendLog(app, "extractExefs ok title=" + title.titleId + " elapsed=" + (System.currentTimeMillis() - tExefs) + "ms");
                     inspectRoot = tempExefs;
                 } else {
                     appendLog(app, "inspect extracted dump folder title=" + title.titleId);

@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  * access: PickedNup), a descriptor from the {@link #opener} the app installs. Such a file has a stand-in path in app storage that names it wherever a path
  * names a game; nothing exists at that path.
  */
-final class Nup {
+public final class Nup {
     // #639: the control.nacp record's SupportedLanguageFlag (Nacp.languages, kept here so Nup builds without Nacp); 0 when the record is too short
     private static int nacpLanguages(byte[] b, int at, int len) { return len < 0x3030 || at < 0 || at + 0x3030 > b.length ? 0 : (b[at + 0x302C] & 0xff) | (b[at + 0x302D] & 0xff) << 8 | (b[at + 0x302E] & 0xff) << 16 | (b[at + 0x302F] & 0xff) << 24; }
 
@@ -426,6 +426,32 @@ final class Nup {
     /** No selector: the highest-version update, else the base */
     Pkg newest() {
         return newestOf(0);
+    }
+
+    /**
+     * Extracts NSO0 headers (first 256 bytes of each ExeFS file) from the newest package with an ExeFS
+     * (highest update, else base) in {@code nupFile} into {@code outDir/exefs/} for fast build-ID detection.
+     */
+    public static boolean extractExefsHeaders(File nupFile, File outDir) throws IOException {
+        if (nupFile == null || nupFile.isDirectory() || outDir == null) return false;
+        Nup n = open(nupFile);
+        Pkg p = n.newest();
+        if (p == null || p.exefsDir == NONE) p = n.base();
+        if (p == null || p.exefsDir == NONE) return false;
+        Node exefs = n.dir(p.exefsDir);
+        if (exefs == null || !exefs.dir) return false;
+        File outExefs = new File(outDir, "exefs");
+        outExefs.mkdirs();
+        int wrote = 0;
+        for (Node c : n.children(exefs)) {
+            if (c.dir || c.size < 0x50) continue;
+            byte[] head = n.read(c, 0x100);
+            if (head.length >= 0x50) {
+                java.nio.file.Files.write(new File(outExefs, c.name).toPath(), head);
+                wrote++;
+            }
+        }
+        return wrote > 0;
     }
 
     /** The package a name's selector picks (null selector: newest) */
