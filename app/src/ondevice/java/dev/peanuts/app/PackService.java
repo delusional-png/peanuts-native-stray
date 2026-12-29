@@ -748,8 +748,12 @@ public final class PackService extends Service {
                 try {
                     dev.peanuts.build.PnkDraftBuilder.ensureRuntimeProfileKeys(new File(placedProfDir, "game.tsv"), j.titleId());
                     File prevSplit = new File(j.dir(), "split");
+                    File prevTables = new File(j.dir(), "split_tables");
                     if (!dev.peanuts.build.PnkDraftBuilder.adoptSplitTablesIfProvisional(prevSplit, placedProfDir)) {
-                        dev.peanuts.build.PnkDraftBuilder.adoptSplitTablesIfProvisional(new File(j.dir(), "split_tables"), placedProfDir);
+                        dev.peanuts.build.PnkDraftBuilder.adoptSplitTablesIfProvisional(prevTables, placedProfDir);
+                    }
+                    if (!dev.peanuts.build.PnkDraftBuilder.adoptNoNvnIfProvisional(prevSplit, placedProfDir)) {
+                        dev.peanuts.build.PnkDraftBuilder.adoptNoNvnIfProvisional(prevTables, placedProfDir);
                     }
                 } catch (IOException e) {
                     stepLog(j, "draft kit prepare: " + e.getMessage());
@@ -1741,8 +1745,19 @@ public final class PackService extends Service {
     private String emptySplit(Job j, File split) {
         if (engine.simulated()) return null;
         try {
-            if (!ShaderLibs.mapKeys(new File(split, "shader_map.tsv")).isEmpty() || ShaderLibs.noNvnShaders(new File(PackNative.repo(), "games/" + j.titleId()))) return null;
+            File profDir = new File(PackNative.repo(), "games/" + j.titleId());
+            if (!ShaderLibs.mapKeys(new File(split, "shader_map.tsv")).isEmpty() || ShaderLibs.noNvnShaders(profDir)) return null;
             if (allRuntime(j)) return null;   // every shader of the profile is a run-time capture: none in the game files before Build's capture boot (RuntimeShaders)
+            if (dev.peanuts.build.PnkDraftBuilder.adoptNoNvnIfProvisional(split, profDir)) {
+                File keepTables = new File(j.dir(), "split_tables");
+                keepTables.mkdirs();
+                File srcMap = new File(split, "shader_map.tsv");
+                if (srcMap.isFile()) {
+                    Files.write(new File(keepTables, "shader_map.tsv").toPath(), Files.readAllBytes(srcMap.toPath()));
+                }
+                stepLog(j, "split: detected pure OpenGL/Vulkan game (no NVN shaders); updated provisional profile");
+                return null;
+            }
         } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
             return null;   // the split's map does not read: splitMatchesProfile says so
         }

@@ -111,7 +111,17 @@ HOOK(eglInitialize, EGLBoolean, EGLDisplay d, EGLint *major, EGLint *minor) {
     return ok;
 }
 static _Atomic unsigned g_egl_gen;   // eglTerminate's count: a thread's 1x1 pbuffer (eglMakeCurrent) made before the last one is gone with the display's other surfaces
-HOOK(eglTerminate, EGLBoolean, EGLDisplay d) { REAL(eglTerminate); if (!r_) return EGL_FALSE; FP_IN; EGLBoolean ok = r_(d); FP_OUT; if (ok) atomic_fetch_add(&g_egl_gen, 1); return ok; }
+static void win_teardown(int have_ctx);
+static void win_make_current(EGLDisplay d, EGLContext c);
+static int win_is_surf(EGLSurface s);
+static int win_is_ready(void);
+HOOK(eglTerminate, EGLBoolean, EGLDisplay d) {
+    win_teardown(0);
+    REAL(eglTerminate); if (!r_) return EGL_FALSE;
+    FP_IN; EGLBoolean ok = r_(d); FP_OUT;
+    if (ok) atomic_fetch_add(&g_egl_gen, 1);
+    return ok;
+}
 HOOK(eglReleaseThread, EGLBoolean, void) { REAL(eglReleaseThread); if (!r_) return EGL_FALSE; FP_IN; EGLBoolean ok = r_(); FP_OUT; return ok; }
 HOOK(eglGetError, EGLint, void) { REAL(eglGetError); return r_ ? r_() : EGL_NOT_INITIALIZED; }
 // NVIDIA's driver takes the desktop GL API with ES shaders; the system's takes ES
@@ -170,9 +180,11 @@ HOOK(eglMakeCurrent, EGLBoolean, EGLDisplay d, EGLSurface dr, EGLSurface rd, EGL
     }
     EGLBoolean ok = r_(d, dr, rd, c);
     if (ok && c != EGL_NO_CONTEXT) {
+        if (win_is_surf(dr) || win_is_surf(rd)) win_make_current(d, c);
         static _Atomic int told;
         __typeof__(&glGetString) gs = (__typeof__(&glGetString))sym("glGetString");
-        if (gs && !atomic_exchange(&told, 1)) GLOG("context current: %s, %s (a 1x1 pbuffer stands for the game's missing surface)", (const char *)gs(GL_VERSION), (const char *)gs(GL_RENDERER));
+        if (gs && !atomic_exchange(&told, 1)) GLOG("context current: %s, %s (%s)", (const char *)gs(GL_VERSION), (const char *)gs(GL_RENDERER),
+                                                   win_is_ready() ? "virtual GL window surface -> Vulkan present" : "a 1x1 pbuffer stands for the game's missing surface");
     }
     FP_OUT;
     return ok;
@@ -209,6 +221,11 @@ typedef struct {
     __typeof__(&glGetIntegerv) GetIntegerv; __typeof__(&glBindTexture) BindTexture; __typeof__(&glGetTexLevelParameteriv) GetTexLevelParameteriv;
     __typeof__(&glGetTexParameteriv) GetTexParameteriv; __typeof__(&glTexParameteri) TexParameteri; __typeof__(&glGenTextures) GenTextures; __typeof__(&glDeleteTextures) DeleteTextures;
     __typeof__(&glCopyImageSubData) CopyImageSubData; __typeof__(&glBindFramebuffer) BindFramebuffer; __typeof__(&glFramebufferTexture2D) FramebufferTexture2D;
+    __typeof__(&glGenFramebuffers) GenFramebuffers; __typeof__(&glDeleteFramebuffers) DeleteFramebuffers;
+    __typeof__(&glGenRenderbuffers) GenRenderbuffers; __typeof__(&glDeleteRenderbuffers) DeleteRenderbuffers;
+    __typeof__(&glBindRenderbuffer) BindRenderbuffer; __typeof__(&glRenderbufferStorage) RenderbufferStorage;
+    __typeof__(&glFramebufferRenderbuffer) FramebufferRenderbuffer; __typeof__(&glCheckFramebufferStatus) CheckFramebufferStatus;
+    __typeof__(&glViewport) Viewport; __typeof__(&glScissor) Scissor;
     __typeof__(&glGetError) GetError; __typeof__(&glFlush) Flush; __typeof__(&glFinish) Finish;
     PFNGLEGLIMAGETARGETTEXSTORAGEEXTPROC ImageTexStorage; PFNGLEGLIMAGETARGETTEXTURE2DOESPROC ImageTexture2D;
     PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC NativeClientBuffer; PFNEGLCREATEIMAGEKHRPROC CreateImage; PFNEGLDESTROYIMAGEKHRPROC DestroyImage;
@@ -221,7 +238,13 @@ static void fn_load(void) {
 #define L(f, n) G.f = (__typeof__(G.f))sym(n)
     L(GetIntegerv, "glGetIntegerv"); L(BindTexture, "glBindTexture"); L(GetTexLevelParameteriv, "glGetTexLevelParameteriv"); L(GetTexParameteriv, "glGetTexParameteriv");
     L(TexParameteri, "glTexParameteri"); L(GenTextures, "glGenTextures"); L(DeleteTextures, "glDeleteTextures"); L(CopyImageSubData, "glCopyImageSubData");
-    L(BindFramebuffer, "glBindFramebuffer"); L(FramebufferTexture2D, "glFramebufferTexture2D"); L(GetError, "glGetError"); L(Flush, "glFlush"); L(Finish, "glFinish");
+    L(BindFramebuffer, "glBindFramebuffer"); L(FramebufferTexture2D, "glFramebufferTexture2D");
+    L(GenFramebuffers, "glGenFramebuffers"); L(DeleteFramebuffers, "glDeleteFramebuffers");
+    L(GenRenderbuffers, "glGenRenderbuffers"); L(DeleteRenderbuffers, "glDeleteRenderbuffers");
+    L(BindRenderbuffer, "glBindRenderbuffer"); L(RenderbufferStorage, "glRenderbufferStorage");
+    L(FramebufferRenderbuffer, "glFramebufferRenderbuffer"); L(CheckFramebufferStatus, "glCheckFramebufferStatus");
+    L(Viewport, "glViewport"); L(Scissor, "glScissor");
+    L(GetError, "glGetError"); L(Flush, "glFlush"); L(Finish, "glFinish");
     L(ImageTexStorage, "glEGLImageTargetTexStorageEXT"); L(ImageTexture2D, "glEGLImageTargetTexture2DOES");
     L(NativeClientBuffer, "eglGetNativeClientBufferANDROID"); L(CreateImage, "eglCreateImageKHR"); L(DestroyImage, "eglDestroyImageKHR");
     L(CreateSync, "eglCreateSyncKHR"); L(ClientWaitSync, "eglClientWaitSyncKHR"); L(DestroySync, "eglDestroySyncKHR"); L(CurrentContext, "eglGetCurrentContext");
@@ -371,7 +394,258 @@ uint64_t nvn_gl_sync_to_gl(uint64_t fence, uint32_t fenced) {
 }
 static int ns_wait(const nsync_t *s, uint64_t timeout_ns) { return s->fenced == 2 ? gpb_wait_acq(s->fence, timeout_ns) : gpb_wait(s->fence, timeout_ns); }
 
+// ---------- Pure-GL window surface -> Vulkan present ----------
+// A game that draws directly with OpenGL / EGL (without NVN) calls eglCreateWindowSurface + eglSwapBuffers.
+// Because Switch's native window handle is not an Android ANativeWindow and the host already owns the Android
+// surface via Vulkan swapchain, we back the virtual window surface with a 1x1 EGL pbuffer for context state
+// and redirect FBO 0 into a double-buffered pair of AHardwareBuffer-backed GL FBOs, presenting each frame
+// through vka_present_inline. Hybrid NVN+GL games never call eglCreateWindowSurface, so g_win.active stays 0.
+enum { WIN_NBUF = 2 };
+typedef struct {
+    int active, ready;
+    EGLDisplay dpy;
+    EGLSurface surf;
+    EGLContext ctx;
+    uint32_t w, h;
+    int swap_iv;
+    int cur;
+    uint64_t gen;
+    GLuint fbo[WIN_NBUF], tex[WIN_NBUF], ds;
+    AHardwareBuffer *ahb[WIN_NBUF];
+    EGLImageKHR img[WIN_NBUF];
+    uint64_t serial[WIN_NBUF], ticket[WIN_NBUF];
+    tex_t nvn_tex[WIN_NBUF];
+} gl_win_t;
+static gl_win_t g_win;
+static _Thread_local GLuint g_draw_fbo, g_read_fbo;
+
+static int win_is_surf(EGLSurface s) { return g_win.active && s != EGL_NO_SURFACE && s == g_win.surf; }
+static int win_is_ready(void) { return g_win.ready; }
+
+static void win_size(uint32_t *w, uint32_t *h) {
+    const char *m = getenv("DM_OPMODE");
+    int docked = m && atoi(m) == 1;
+    *w = docked ? 1920u : 1280u;
+    *h = docked ? 1080u : 720u;
+}
+
+static void win_teardown(int have_ctx) {
+    if (!g_win.active) return;
+    gpb_present_flush();   // wait for any in-flight presents before taking g_mu or releasing buffers
+    uint64_t drop_serials[WIN_NBUF] = {0};
+    pthread_mutex_lock(&g_mu);
+    if (!g_win.active) { pthread_mutex_unlock(&g_mu); return; }
+    for (int i = 0; i < WIN_NBUF; i++) {
+        drop_serials[i] = g_win.serial[i];
+        if (g_win.serial[i]) {
+            for (int b = 0; b < g_nbind; b++) {
+                if (g_bind[b].serial == g_win.serial[i]) {
+                    AHardwareBuffer_release(g_bind[b].ahb);
+                    g_bind[b--] = g_bind[--g_nbind];
+                }
+            }
+        }
+        if (have_ctx && g_win.fbo[i] && G.DeleteFramebuffers) G.DeleteFramebuffers(1, &g_win.fbo[i]);
+        if (have_ctx && g_win.tex[i] && G.DeleteTextures) G.DeleteTextures(1, &g_win.tex[i]);
+        if (g_win.img[i] != EGL_NO_IMAGE_KHR && G.DestroyImage) G.DestroyImage(g_win.dpy, g_win.img[i]);
+        if (g_win.ahb[i]) AHardwareBuffer_release(g_win.ahb[i]);
+    }
+    if (have_ctx && g_win.ds && G.DeleteRenderbuffers) G.DeleteRenderbuffers(1, &g_win.ds);
+    uint64_t next_gen = g_win.gen + 1;
+    memset(&g_win, 0, sizeof g_win);
+    g_win.gen = next_gen;
+    pthread_mutex_unlock(&g_mu);
+    for (int i = 0; i < WIN_NBUF; i++) if (drop_serials[i]) vka_tex_drop_gl(drop_serials[i]);
+}
+
+static void win_make_current(EGLDisplay d, EGLContext c) {   // called from eglMakeCurrent with FP_IN active
+    pthread_once(&g_fn_once, fn_load);
+    if (g_win.ready) {
+        if (g_draw_fbo == 0 && G.BindFramebuffer) G.BindFramebuffer(GL_DRAW_FRAMEBUFFER, g_win.fbo[g_win.cur]);
+        if (g_read_fbo == 0 && G.BindFramebuffer) G.BindFramebuffer(GL_READ_FRAMEBUFFER, g_win.fbo[g_win.cur]);
+        return;
+    }
+    if (!g_native_buffer || !V.gl_ahb || !G.NativeClientBuffer || !G.CreateImage || !(G.ImageTexStorage || G.ImageTexture2D)
+        || !G.GenFramebuffers || !G.GenRenderbuffers || !G.BindRenderbuffer || !G.RenderbufferStorage || !G.FramebufferRenderbuffer
+        || !G.CheckFramebufferStatus) {
+        GRED("virtual GL window surface unavailable (native_buffer=%d, vk_gl_ahb=%d): frames cannot present", g_native_buffer, V.gl_ahb);
+        return;
+    }
+    pthread_mutex_lock(&g_mu);
+    if (!g_win.active || g_win.ready) { pthread_mutex_unlock(&g_mu); return; }
+    GLint was_tex = 0, was_rb = 0;
+    if (G.GetIntegerv) { G.GetIntegerv(GL_TEXTURE_BINDING_2D, &was_tex); G.GetIntegerv(GL_RENDERBUFFER_BINDING, &was_rb); }
+    G.GenRenderbuffers(1, &g_win.ds);
+    G.BindRenderbuffer(GL_RENDERBUFFER, g_win.ds);
+    G.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, (GLsizei)g_win.w, (GLsizei)g_win.h);
+    G.BindRenderbuffer(GL_RENDERBUFFER, (GLuint)was_rb);
+    int ok = 1;
+    for (int i = 0; i < WIN_NBUF && ok; i++) {
+        g_win.img[i] = EGL_NO_IMAGE_KHR;
+        AHardwareBuffer_Desc ad = {.width = g_win.w, .height = g_win.h, .layers = 1, .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+                                   .usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY};
+        if (AHardwareBuffer_allocate(&ad, &g_win.ahb[i]) != 0 || !g_win.ahb[i]) { GRED("GL window AHardwareBuffer_allocate %ux%u failed", g_win.w, g_win.h); ok = 0; break; }
+        const EGLint ia[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+        g_win.img[i] = G.CreateImage(d, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, G.NativeClientBuffer(g_win.ahb[i]), ia);
+        if (g_win.img[i] == EGL_NO_IMAGE_KHR) { GRED("GL window eglCreateImageKHR failed (%#x)", h_eglGetError()); ok = 0; break; }
+        G.GenTextures(1, &g_win.tex[i]);
+        G.BindTexture(GL_TEXTURE_2D, g_win.tex[i]);
+        if (G.ImageTexStorage) G.ImageTexStorage(GL_TEXTURE_2D, g_win.img[i], NULL); else G.ImageTexture2D(GL_TEXTURE_2D, g_win.img[i]);
+        G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        G.GenFramebuffers(1, &g_win.fbo[i]);
+        G.BindFramebuffer(GL_FRAMEBUFFER, g_win.fbo[i]);
+        G.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_win.tex[i], 0);
+        G.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, g_win.ds);
+        GLenum st = G.CheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (st != GL_FRAMEBUFFER_COMPLETE) { GRED("GL window FBO %d incomplete (%#x)", i, st); ok = 0; break; }
+        g_win.serial[i] = 0x676c77696e000000ull + (g_win.gen * 4u) + (uint64_t)i;
+        if (g_nbind < (int)(sizeof g_bind / sizeof *g_bind)) {
+            AHardwareBuffer_acquire(g_win.ahb[i]);
+            g_bind[g_nbind++] = (bind_t){g_win.serial[i], g_win.ahb[i]};
+            atomic_store(&g_any_bind, 1);
+        } else { GRED("GL window bind table full"); ok = 0; break; }
+        memset(&g_win.nvn_tex[i], 0, sizeof g_win.nvn_tex[i]);
+        g_win.nvn_tex[i].serial = g_win.serial[i];
+        g_win.nvn_tex[i].d.target = NVN_TEXTURE_TARGET_2D;
+        g_win.nvn_tex[i].d.format = NVN_FORMAT_RGBA8;
+        g_win.nvn_tex[i].d.width = g_win.w;
+        g_win.nvn_tex[i].d.height = g_win.h;
+        g_win.nvn_tex[i].d.depth = 1;
+        g_win.nvn_tex[i].d.levels = 1;
+        g_win.nvn_tex[i].L.size = (uint64_t)g_win.w * g_win.h * 4u;
+    }
+    G.BindTexture(GL_TEXTURE_2D, (GLuint)was_tex);
+    tex_t local_tex[WIN_NBUF];
+    if (ok) memcpy(local_tex, g_win.nvn_tex, sizeof local_tex);
+    pthread_mutex_unlock(&g_mu);
+    if (!ok) { win_teardown(1); return; }
+    for (int i = 0; i < WIN_NBUF; i++) {
+        if (!vka_tex_ensure_gl(&local_tex[i])) {
+            GRED("GL window Vulkan AHardwareBuffer import failed for buffer %d", i);
+            win_teardown(1);
+            return;
+        }
+    }
+    gpb_set_present_origin_lower_left(1);
+    g_win.cur = 0;
+    g_win.ctx = c;
+    g_win.ready = 1;
+    g_draw_fbo = 0;
+    g_read_fbo = 0;
+    G.BindFramebuffer(GL_FRAMEBUFFER, g_win.fbo[0]);
+    if (G.Viewport) G.Viewport(0, 0, (GLsizei)g_win.w, (GLsizei)g_win.h);
+    if (G.Scissor) G.Scissor(0, 0, (GLsizei)g_win.w, (GLsizei)g_win.h);
+    GLOG("virtual GL window surface ready: %ux%u double-buffered via AHardwareBuffer -> Vulkan present", g_win.w, g_win.h);
+}
+
+HOOK(eglCreateWindowSurface, EGLSurface, EGLDisplay d, EGLConfig cfg, void *win, const EGLint *attr) {
+    (void)win; (void)attr;
+    __typeof__(&eglCreatePbufferSurface) mk = (__typeof__(&eglCreatePbufferSurface))sym("eglCreatePbufferSurface");
+    if (!mk) { GRED("eglCreateWindowSurface: eglCreatePbufferSurface missing"); return EGL_NO_SURFACE; }
+    if (g_win.active) win_teardown(0);
+    const EGLint one[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+    FP_IN; EGLSurface pb = mk(d, cfg, one); FP_OUT;
+    if (pb == EGL_NO_SURFACE) { GRED("eglCreateWindowSurface: backing 1x1 pbuffer failed (%#x)", h_eglGetError()); return EGL_NO_SURFACE; }
+    uint32_t w = 1280, h = 720; win_size(&w, &h);
+    pthread_mutex_lock(&g_mu);
+    g_win.active = 1; g_win.ready = 0; g_win.dpy = d; g_win.surf = pb; g_win.ctx = EGL_NO_CONTEXT;
+    g_win.w = w; g_win.h = h; g_win.swap_iv = 1; g_win.cur = 0;
+    pthread_mutex_unlock(&g_mu);
+    GLOG("eglCreateWindowSurface: virtual %ux%u surface created", w, h);
+    return pb;
+}
+
+HOOK(eglDestroySurface, EGLBoolean, EGLDisplay d, EGLSurface s) {
+    int mine = win_is_surf(s);
+    if (mine) {
+        pthread_once(&g_fn_once, fn_load);
+        int have_ctx = G.CurrentContext && G.CurrentContext() != EGL_NO_CONTEXT;
+        FP_IN; win_teardown(have_ctx); FP_OUT;
+    }
+    REAL(eglDestroySurface); if (!r_) return EGL_FALSE;
+    FP_IN; EGLBoolean ok = r_(d, s); FP_OUT;
+    return ok;
+}
+
+HOOK(eglQuerySurface, EGLBoolean, EGLDisplay d, EGLSurface s, EGLint attr, EGLint *val) {
+    if (win_is_surf(s) && val) {
+        if (attr == EGL_WIDTH) { *val = (EGLint)g_win.w; return EGL_TRUE; }
+        if (attr == EGL_HEIGHT) { *val = (EGLint)g_win.h; return EGL_TRUE; }
+    }
+    REAL(eglQuerySurface); if (!r_) return EGL_FALSE;
+    FP_IN; EGLBoolean ok = r_(d, s, attr, val); FP_OUT;
+    return ok;
+}
+
+HOOK(eglSwapInterval, EGLBoolean, EGLDisplay d, EGLint interval) {
+    if (g_win.active) g_win.swap_iv = interval;
+    REAL(eglSwapInterval); if (!r_) return EGL_TRUE;
+    FP_IN; EGLBoolean ok = r_(d, interval); FP_OUT;
+    return ok;
+}
+
+HOOK(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface s) {
+    if (!g_win.ready || !win_is_surf(s)) {
+        REAL(eglSwapBuffers); if (!r_) return EGL_FALSE;
+        FP_IN; EGLBoolean ok = r_(d, s); FP_OUT;
+        return ok;
+    }
+    pthread_once(&g_fn_once, fn_load);
+    FP_IN;
+    if (G.Finish) G.Finish();
+    FP_OUT;
+    int cur = g_win.cur, next = 1 - cur;
+    if (g_win.ticket[next]) gpb_present_wait(g_win.ticket[next]);
+    double period = g_win.swap_iv > 0 ? (double)g_win.swap_iv / 60.0 : 0.0;
+    g_win.ticket[cur] = vka_present_inline(&g_win.nvn_tex[cur], period, NULL);
+    g_win.cur = next;
+    FP_IN;
+    if (G.BindFramebuffer) {
+        if (g_draw_fbo == 0) G.BindFramebuffer(GL_DRAW_FRAMEBUFFER, g_win.fbo[next]);
+        if (g_read_fbo == 0) G.BindFramebuffer(GL_READ_FRAMEBUFFER, g_win.fbo[next]);
+    }
+    FP_OUT;
+    static _Atomic int first_shown;
+    if (!atomic_exchange(&first_shown, 1)) GLOG("first GL window frame presented (%ux%u)", g_win.w, g_win.h);
+    return EGL_TRUE;
+}
+
 // ---------- GL ----------
+HOOK(glBindFramebuffer, void, GLenum target, GLuint fbo) {
+    REAL(glBindFramebuffer); if (!r_) return;
+    if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) g_draw_fbo = fbo;
+    if (target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER) g_read_fbo = fbo;
+    GLuint actual = (fbo == 0 && g_win.ready) ? g_win.fbo[g_win.cur] : fbo;
+    FP_IN; r_(target, actual); FP_OUT;
+}
+HOOK(glGetIntegerv, void, GLenum p, GLint *v) {
+    REAL(glGetIntegerv); if (!r_) return;
+    FP_IN; r_(p, v); FP_OUT;
+    if (v && g_win.ready && (p == GL_DRAW_FRAMEBUFFER_BINDING || p == GL_READ_FRAMEBUFFER_BINDING)) {
+        GLuint u = (GLuint)*v;
+        if (u && (u == g_win.fbo[0] || u == g_win.fbo[1])) *v = 0;
+    }
+}
+HOOK(glDrawBuffers, void, GLsizei n, const GLenum *bufs) {
+    REAL(glDrawBuffers); if (!r_) return;
+    if (g_win.ready && g_draw_fbo == 0 && n > 0 && bufs) {
+        GLenum tmp[16]; int k = n < 16 ? (int)n : 16; int remapped = 0;
+        for (int i = 0; i < k; i++) {
+            if (bufs[i] == GL_BACK) { tmp[i] = GL_COLOR_ATTACHMENT0; remapped = 1; }
+            else tmp[i] = bufs[i];
+        }
+        if (remapped) { FP_IN; r_(k, tmp); FP_OUT; return; }
+    }
+    FP_IN; r_(n, bufs); FP_OUT;
+}
+HOOK(glReadBuffer, void, GLenum src) {
+    REAL(glReadBuffer); if (!r_) return;
+    if (g_win.ready && g_read_fbo == 0 && src == GL_BACK) src = GL_COLOR_ATTACHMENT0;
+    FP_IN; r_(src); FP_OUT;
+}
 HOOK(glGetError, GLenum, void) {
     if (g_pend_err) { GLenum e = g_pend_err; g_pend_err = 0; return e; }
     REAL(glGetError); if (!r_) return GL_NO_ERROR;
@@ -473,7 +747,6 @@ FWDV(glActiveTexture, (GLenum t), (t))
 FWDV(glAttachShader, (GLuint p, GLuint s), (p, s))
 FWDV(glBindAttribLocation, (GLuint p, GLuint i, const GLchar *n), (p, i, n))
 FWDV(glBindBuffer, (GLenum t, GLuint b), (t, b))
-FWDV(glBindFramebuffer, (GLenum t, GLuint f), (t, f))
 FWDV(glBindRenderbuffer, (GLenum t, GLuint r), (t, r))
 FWDV(glBlendEquation, (GLenum m), (m))
 FWDV(glBlendEquationSeparate, (GLenum a, GLenum b), (a, b))
@@ -512,7 +785,6 @@ FWDV(glGenerateMipmap, (GLenum t), (t))
 FWDV(glGetActiveUniform, (GLuint p, GLuint i, GLsizei n, GLsizei *len, GLint *sz, GLenum *ty, GLchar *name), (p, i, n, len, sz, ty, name))
 FWDV(glGetFloatv, (GLenum p, GLfloat *v), (p, v))
 FWDV(glGetFramebufferAttachmentParameteriv, (GLenum t, GLenum a, GLenum p, GLint *v), (t, a, p, v))
-FWDV(glGetIntegerv, (GLenum p, GLint *v), (p, v))
 FWDV(glGetProgramInfoLog, (GLuint p, GLsizei n, GLsizei *len, GLchar *log), (p, n, len, log))
 FWDV(glGetProgramiv, (GLuint p, GLenum q, GLint *v), (p, q, v))
 FWDV(glGetRenderbufferParameteriv, (GLenum t, GLenum p, GLint *v), (t, p, v))

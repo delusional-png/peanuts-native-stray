@@ -1753,6 +1753,30 @@ vka_img *vka_tex_acquire_tex(const tex_t *t) {
     return im;
 }
 
+int vka_tex_ensure_gl(const tex_t *t) {
+    if (!t || !t->serial || !vka_ok()) return 0;
+    pthread_mutex_lock(&g_tmu);
+    smap_ent *e = map_get(t->serial);
+    if (e) { int ok = e->im != NULL; pthread_mutex_unlock(&g_tmu); return ok; }
+    vka_fmt f; vka_img *im = NULL;
+    if (vka_fmt_of(t->d.format, &f)) {
+        im = img_create_gl(t, &f);
+        if (im) { live_add(im); im->last_frame = vka_frame(); im->last_fence = vka_fence_last(); }
+    }
+    map_put(t->serial, im);
+    pthread_mutex_unlock(&g_tmu);
+    return im != NULL;
+}
+
+void vka_tex_drop_gl(uint64_t serial) {
+    if (!serial || !vka_ok()) return;
+    pthread_mutex_lock(&g_tmu);
+    smap_ent *e = map_get(serial); vka_img *im = e ? e->im : NULL;
+    if (e) map_del(serial);
+    if (im) unref_locked(im);
+    pthread_mutex_unlock(&g_tmu);
+}
+
 // References to the live images (at most max), for the replayer's dumps; each dropped with vka_tex_drop. Returns how many were taken
 int vka_tex_live_refs(vka_img **out, int max) {
     pthread_mutex_lock(&g_tmu); int n = 0;

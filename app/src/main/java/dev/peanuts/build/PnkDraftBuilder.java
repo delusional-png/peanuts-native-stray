@@ -440,7 +440,8 @@ public final class PnkDraftBuilder {
         if (shaderMap == null || !shaderMap.isFile() || shaderMap.length() == 0) return true;
         for (String line : Files.readAllLines(shaderMap.toPath(), StandardCharsets.UTF_8)) {
             String t = line.trim();
-            if (!t.isEmpty() && !t.startsWith("#")) return false;
+            if (t.isEmpty() || t.startsWith("#") || t.startsWith("package\t")) continue;
+            return false;
         }
         return true;
     }
@@ -462,6 +463,79 @@ public final class PnkDraftBuilder {
             if (src.isFile()) {
                 Files.write(new File(gameProfileDir, name).toPath(), Files.readAllBytes(src.toPath()));
             }
+        }
+        return true;
+    }
+
+    /**
+     * Reads the `# graphics: <gl|vulkan> (no NVN shaders)` header written by `packer/shader_split.py`
+     * when a pure-OpenGL or pure-Vulkan game has zero NVN shaders. Returns `"OpenGL"`, `"Vulkan"`, or `null`.
+     */
+    public static String splitNoNvnGraphics(File splitMap) {
+        if (splitMap == null || !splitMap.isFile()) return null;
+        try {
+            List<String> lines = Files.readAllLines(splitMap.toPath(), StandardCharsets.UTF_8);
+            int cap = Math.min(lines.size(), 16);
+            for (int i = 0; i < cap; i++) {
+                String t = lines.get(i).trim();
+                if (!t.startsWith("#")) continue;
+                String low = t.toLowerCase(Locale.ROOT);
+                if (low.startsWith("# graphics:") && low.contains("no nvn shaders")) {
+                    if (low.contains("vulkan")) return "Vulkan";
+                    if (low.contains("gl")) return "OpenGL";
+                }
+            }
+        } catch (IOException ignored) {}
+        return null;
+    }
+
+    /**
+     * When a provisional PNK Maker draft splits 0 NVN shaders and `shader_split.py` detected pure OpenGL or
+     * Vulkan in the game's ExeFS (`# graphics: ... (no NVN shaders)`), updates `gameProfileDir/game.tsv`'s
+     * `shader_note` to include `no NVN shaders` so the build continues without manual editing.
+     * Never triggers for NVN games or non-provisional profiles.
+     */
+    public static boolean adoptNoNvnIfProvisional(File splitDir, File gameProfileDir) throws IOException {
+        if (splitDir == null || gameProfileDir == null || !splitDir.isDirectory() || !gameProfileDir.isDirectory()) return false;
+        File splitMap = new File(splitDir, "shader_map.tsv");
+        if (!isProvisionalShaderMap(splitMap)) return false;
+        String gfx = splitNoNvnGraphics(splitMap);
+        if (gfx == null) return false;
+        File profileMap = new File(gameProfileDir, "shader_map.tsv");
+        if (!isProvisionalShaderMap(profileMap)) return false;
+        File gameTsv = new File(gameProfileDir, "game.tsv");
+        if (!gameTsv.isFile()) return false;
+        String raw = new String(Files.readAllBytes(gameTsv.toPath()), StandardCharsets.UTF_8);
+        String[] lines = raw.split("\n", -1);
+        StringBuilder out = new StringBuilder(raw.length() + 48);
+        boolean found = false;
+        boolean changed = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String t = line.trim();
+            if (!t.isEmpty() && !t.startsWith("#")) {
+                int tab = t.indexOf('\t');
+                String key = tab >= 0 ? t.substring(0, tab).trim() : t;
+                if ("shader_note".equals(key)) {
+                    found = true;
+                    String val = tab >= 0 ? t.substring(tab + 1).trim() : "";
+                    if (!val.toLowerCase(Locale.ROOT).contains("no nvn shaders")) {
+                        String nextVal = val.isEmpty() ? ("no NVN shaders (" + gfx + ")") : (val + " - no NVN shaders (" + gfx + ")");
+                        line = "shader_note\t" + nextVal;
+                        changed = true;
+                    }
+                }
+            }
+            if (i > 0) out.append('\n');
+            out.append(line);
+        }
+        if (!found) {
+            if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append('\n');
+            out.append("shader_note\tno NVN shaders (").append(gfx).append(")\n");
+            changed = true;
+        }
+        if (changed) {
+            Files.write(gameTsv.toPath(), out.toString().getBytes(StandardCharsets.UTF_8));
         }
         return true;
     }

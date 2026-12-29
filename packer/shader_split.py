@@ -5543,7 +5543,44 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         stage(f'reading all {len(files):,} of the game\'s files')
         cd = (os.path.join(rd, 'full') if targeted else rd) if rd else None
         out = split_tables(list(results), big, todo, dumps, J, common, zdicts, ScanCache(cd, scan_digest(inputs, big + todo + mains)) if cd else None)
+    if not out['rows']:
+        gfx = _detect_non_nvn_graphics(main_v)
+        if gfx:
+            note_line = f'# graphics: {gfx} (no NVN shaders)\n'
+            nl = out['map'].find('\n')
+            out['map'] = (out['map'][:nl + 1] + note_line + out['map'][nl + 1:]) if nl >= 0 else (note_line + out['map'])
+            print(f'split: no NVN shaders detected ({gfx} graphics API in ExeFS)', flush=True)
     return out, (pkg, mapout, factsout, pairsout, psopairsout)   # PEANUTS: written by save (main)
+
+def _detect_non_nvn_graphics(main_v):
+    """When a full split finds 0 NVN shaders, inspect the game's NSOs to see if it uses OpenGL or Vulkan directly without NVN (same rule as games/profile_guess.py)."""
+    import nso
+    paths = []
+    seen = set()
+    for p in main_v or ():
+        if not p or not os.path.isfile(p): continue
+        if p not in seen: seen.add(p); paths.append(p)
+        d = os.path.dirname(p)
+        if os.path.isdir(d):
+            for i in range(10):
+                sub = os.path.join(d, f'subsdk{i}')
+                if os.path.isfile(sub) and sub not in seen: seen.add(sub); paths.append(sub)
+    has_nvn = has_egl_win = has_gl = has_vk = False
+    for p in paths:
+        try:
+            with open(p, 'rb') as f:
+                raw = f.read()
+            blob = nso.load(raw).image
+        except Exception:
+            continue
+        if b'nvnBootstrapLoader' in blob: has_nvn = True; break
+        if b'eglCreateWindowSurface' in blob: has_egl_win = True
+        if b'glShaderSource' in blob or b'glDrawArrays' in blob or b'glDrawElements' in blob: has_gl = True
+        if b'vkCreateSwapchainKHR' in blob or b'vkCreateGraphicsPipelines' in blob or b'vkCreateDevice' in blob: has_vk = True
+    if has_nvn: return None
+    if has_egl_win and has_gl: return 'gl'
+    if has_vk: return 'vulkan'
+    return None
 
 class Fallback(Exception): pass   # the targeted scan cannot give the full scan's outputs (split_tables)
 class OozDiffers(Exception): pass   # PEANUTS: the targeted scan's tables differ from the profile's, and the ooz worker decoded some of its streams (main)
