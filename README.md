@@ -1,14 +1,48 @@
-<h1 align="center">Peanuts Native</h1>
+<p align="center">
+  <img src="app/images/logo.svg" alt="Peanuts Native" width="128">
+</p>
+
+<h1 align="center">Peanuts Native — PNK Maker (Experimental Fork)</h1>
 
 <p align="center">
-  Nintendo Switch games running natively on Android dual-screen handhelds, with a live companion on the second screen.
+  Experimental Android fork of <a href="https://github.com/igawa6/peanuts-native">Peanuts Native</a> (<code>0.2.3-dev</code>) adding on-device <code>.pnk</code> build-kit creation, per-game isolated Tool Overlays, Two-Gate Preflight, and experimental game runtime fixes.
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/release-0.1.9-brightgreen"> <!-- PEANUTS -->
+  <img alt="status" src="https://img.shields.io/badge/status-experimental%20preview-orange">
+  <img alt="base" src="https://img.shields.io/badge/base-Peanuts%20Native%200.2.3--dev-brightgreen">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%2013%2B-green">
 </p>
+
+> [!WARNING]
+> **Experimental Preview Fork:** This is an unofficial, experimental fork of [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native) actively developed on the [`feat/inapp-pnk-maker`](https://github.com/delusional-png/peanuts-native-stray/tree/feat/inapp-pnk-maker) branch. Expect rough edges, breaking changes, and preview-only features. Pre-release APKs are published on the [Releases page](https://github.com/delusional-png/peanuts-native-stray/releases). For the official stable releases, see [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native/releases). Not affiliated with Nintendo.
+
+## Experimental Vision & Fork Changes
+
+The goal of this fork is to let you bring up, test, and package **unsupported Switch 1 games directly on Android**—without waiting for a repo-wide APK rebuild for every new shader format or game profile—while keeping each game's experimental build tools strictly isolated from everything else.
+
+### On-Device `.pnk` Maker & Isolated Tooling
+- **1-Tap "Create .pnk & start"**: Generate and import a draft `.pnk` kit for an unsupported game directly inside the app, with automatic ExeFS module detection (excluding `rtld`, keeping `sdk` last) and automatic invalidation of stale `rtld` packs.
+- **`.nup`-Safe "Export completed .pnk"**: After a game finishes building and extracting shaders, export a shareable completed `.pnk` kit (including `shader_map.tsv` and companion shader tables)—even if the original base dump was already converted to `.nup`, by reading build IDs and modules from `pack.tsv`, `game.tsv`, and the installed kit store.
+- **Per-Game Isolated Tool Overlays (`.zip`)**: Load custom shader extractors or format fixes via `PNK_TOOL_FALLBACK_PATH` strictly for the specific Title IDs you enable them on, without affecting any other game or recompiling the APK.
+- **Two-Gate All-At-Once Preflight (`packer/preflight_check.py`)**: Checks and auto-repairs `.pnk` / `game.tsv` / ExeFS / `pack.tsv` gaps and fingerprints RomFS/ExeFS containers & codecs against live readers before starting a long build, paired with 6-category auto-classified build and boot diagnostics.
+
+### Experimental Engine & Shader Fixes Included
+- **Unreal Engine 3 (Outlast 1 & Outlast 2)**:
+  - UE3 LZ4-compressed NVN shader extraction (including 512 KB / 1 MB compressed chunks, headerless `0x0c 0x05` compute shaders, and `#UE3LZ4@` direct-scan support).
+  - Deferred NVN `SetTexturePool` / `SetSamplerPool` when pools are bound before command memory is added.
+  - Vulkan 1D → 2D row-wrapped buffer-texture copies in `copy_bt` for large buffer textures.
+  - `movie::SetAllocator` host OOM fallback and `nv::SetGraphicsAllocator` SDK forwarding so movie-heavy titles don't exhaust fixed movie or bootstrap heaps.
+- **Unreal Engine 4 (Grounded `01006F301AE9C000`)**:
+  - Offline retail `lp1` FQDN substitution for `nn::nsd::Resolve` and `nn::nsd::ResolveEx`.
+  - Offline virtual `AF_INET` UDP socket creation before LDN init plus `127.0.0.1` loopback bind support.
+  - Raised bindless storage-image descriptor table cap from 65,536 to 1,048,576 (still bounded by device Vulkan limits).
+  - Per-game runtime defaults for Grounded (`DM_MEM_FILEBACK=0`, `DM_VK_PLACE_SHADER_POOLS=1`, `DM_VK_GIVEBACK_ASYNC=1`, `DM_VK_DEFER_FREE=1`, `DM_VK_NO_OCCLUSION=1`), overridable in Game Settings / Extra environment.
+
+---
+
+## Upstream Peanuts Native Documentation
 
 <div align="center">
   <a href="https://discord.gg/r6vBWKAqCK"><img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>&nbsp;<a href="https://ko-fi.com/igawa6"><img src="https://img.shields.io/badge/Support_me_on_Ko--fi-F16061?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
@@ -16,6 +50,10 @@
 
 > [!NOTE]
 > Peanuts Native is in development. The current release is on the [releases page](https://github.com/igawa6/peanuts-native/releases). It is not affiliated with Nintendo.
+
+## Contents
+
+[Supported games](#supported-games) | [Features](#features) | [What you need](#what-you-need) | [Getting started](#getting-started) | [Settings](#settings-worth-knowing) | [Companions](#companions) | [FAQ](#faq) | [Contributing](#contributing) | [Credits](#credits-and-license)
 
 ## What it is
 
@@ -30,133 +68,42 @@ too.
 
 ## Supported games
 
-<!-- PEANUTS begin: the Supported games table, written by peanuts/scripts/games_catalog.py from peanuts/games.tsv, peanuts/release-titles.txt and the profiles. Edit peanuts/games.tsv, not this table -->
+The full searchable table of supported games, with title IDs, supported updates, kit versions, companions, and contributors, is maintained in [peanuts-kits](https://github.com/davdxpx/peanuts-kits#supported-games). The local list for this release is also kept in [peanuts-docs/players/supported-games.md](peanuts-docs/players/supported-games.md).
 
-Peanuts Native 0.1.9 includes 87 games, and 18 more are coming in 0.1.10 (marked in the table). The Companion column shows whether a game appears in the Eden Duo Companions catalog, and the Contributor column the community members who brought a game to Peanuts Native. Updates are shown as version numbers or numeric update IDs.
+Highlights include:
 
-| Game | Title ID | Game update | Companion | Contributor |
-|---|---|---|---|---|
-| The Legend of Zelda: Link's Awakening | `01006BB00C6F0000` | 1.1.0 | Yes |  |
-| The Legend of Zelda: Echoes of Wisdom | `01008CF01BAAC000` | 1.1.0 | Yes |  |
-| Fire Emblem: Three Houses | `010055D009F78000` | 1.2.0 | Yes |  |
-| Fire Emblem Engage | `0100A6301214E000` | 2.0.0 | Yes |  |
-| Metroid Dread | `010093801237C000` | 2.1.0 | Yes |  |
-| Super Mario Odyssey | `0100000000010000` | 1.4.1 | Yes |  |
-| Mario Kart 8 Deluxe | `0100152000022000` | 4.0.0, 4.0.1 | Yes | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Animal Crossing: New Horizons | `01006F8002326000` | 3.0.3 | Yes |  |
-| Persona 5 Royal | `01005CA01580E000` | 1.0.2 | Yes |  |
-| Castlevania: Belmont's Curse | `0100BA4026E94000` | 1.1.0 | Yes |  |
-| OCTOPATH TRAVELER 0 | `01005270232F2000` | 1.0.5 | Yes |  |
-| Pokémon Brilliant Diamond | `0100000011D90000` | 1.3.0 | Yes |  |
-| Pokémon Shining Pearl | `010018E011D92000` | 1.3.0 | Yes |  |
-| Pokémon Sword | `0100ABF008968000` | 1.3.2 | Yes |  |
-| Pokémon Shield | `01008DB008C2C000` | 1.3.2 | Yes |  |
-| The Legend of Zelda: Breath of the Wild | `01007EF00011E000` | 1.6.0, 1.9.0 | Yes |  |
-| The Legend of Zelda: Tears of the Kingdom | `0100F2C0115B6000` | 1.4.3 | Yes |  |
-| FINAL FANTASY RESONANCE | `0100606026F12000` | 1.0.1 | Yes |  |
-| The Legend of Zelda: Skyward Sword HD | `01002DA013484000` | 1.0.1 | Yes |  |
-| Pokémon Legends: Arceus | `01001F5010DFA000` | 1.1.1 | Yes |  |
-| Resident Evil 4 | `010099A00BC1E000` | 131072 | Yes |  |
-| Kirby and the Forgotten Land | `01004D300C5AE000` | 1.1.0 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Kirby's Return to Dream Land Deluxe | `01006B601380E000` | 1.0.0 | Yes | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Super Mario 3D World + Bowser's Fury | `010028600EBDA000` | 1.2.2 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Super Mario Bros. Wonder | `010015100B514000` | 1.2.1 | Yes |  |
-| DRAGON QUEST III HD-2D Remake | `01003E601E324000` | 1.1.2 | Yes |  |
-| Chained Echoes | `0100C510166F0000` | 1.41 | Yes |  |
-| Yoru, Tomosu | `0100C2901153C000` | Base game (v0) | Yes |  |
-| Crash Team Racing Nitro-Fueled | `0100F9F00C696000` | 1.0.15 | Yes |  |
-| Captain Tsubasa 2: World Fighters | `01009720213B0000` | 1.0.6 | No |  |
-| DAVE THE DIVER | `010097F018538000` | 1.0.6.1267 | Yes |  |
-| Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2 | `0100AD80208A8000` | 1.80 | No |  |
-| Xenoblade Chronicles X: Definitive Edition | `0100453019AA8000` | 1.0.2 | Yes |  |
-| My Time at Sandrock | `0100B63016916000` | 1.4.2.0 | Yes |  |
-| Monster Sanctuary | `0100A0F00DA68000` | 2.1.0 | Yes |  |
-| Astral Chain | `01007300020FA000` | 1.0.1 | No |  |
-| Diablo III: Eternal Collection | `01001B300B9BE000` | 2.7.7.92380 | Yes |  |
-| EA Sports FC 27 | `0100C49025D3E000` | 1.8d.6523, 1.8d.f570 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Tomodachi Life: Living the Dream | `010051F0207B2000` | 1.0.4 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a><br><a href="https://github.com/davdxpx"><img src="https://img.shields.io/badge/davdxpx-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="davdxpx"></a> |
-| Unicorn Overlord | `010069401ADB8000` | 1.05 | No |  |
-| Luigi's Mansion 3 | `0100DCA0064A6000` | 1.4.0 | No |  |
-| Pokémon Legends: Z-A | `0100F43008C44000` | 2.0.2 | Yes |  |
-| STORY OF SEASONS: Grand Bazaar | `0100DAE01E4C8000` | v655360 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Double Dragon Revive | `01006AE02236C000` | 1.0.0, N1.10 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Trails in the Sky 2nd Chapter | `01007A2027548000` | 1.0.3 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| DRAGON BALL: Sparking! ZERO | `010035F022078000` | 1.0.0 | No | ⭐<br><a href="https://github.com/dnyan007"><img src="https://img.shields.io/badge/dnyan007-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="dnyan007"></a> |
-| Pokémon Scarlet | `0100A3D008C5C000` | 4.0.0 | No |  |
-| Pokémon Violet | `01008F6008C5E000` | 4.0.0 | No |  |
-| DRAGON BALL Z: KAKAROT + A NEW POWER AWAKENS SET | `010051C0134F8000` | 1.70 | No |  |
-| STEINS;GATE RE:BOOT | `01008BC024FDE000` | 1.0.3, 1.0.4 | No | ⭐<br><a href="https://github.com/skyhong2002"><img src="https://img.shields.io/badge/skyhong2002-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="skyhong2002"></a> |
-| NieR:Automata The End of YoRHa Edition (Asian release) | `0100B8E016F76000` | 1.0.3 | No |  |
-| Hyrule Warriors: Age of Calamity | `01002B00111A2000` | 1.3.0 | No |  |
-| Trails in the Sky 1st Chapter | `01002C9022770000` | 1.0.7, 1.0.8 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Yoshi's Crafted World | `01006000040C2000` | 1.0.1 | No | ⭐<br><a href="https://github.com/999sian"><img src="https://img.shields.io/badge/999sian-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="999sian"></a> |
-| Tetris Effect: Connected | `0100DE501433A000` | 2.0.2.2 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| New Pokémon Snap | `0100F4300BF2C000` | v0 | No | ⭐<br><a href="https://github.com/ssv0225"><img src="https://img.shields.io/badge/ssv0225-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="ssv0225"></a> |
-| Digimon Story Time Stranger | `010062E01FE0C000` | 1.2.2 | Yes | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Hogwarts Legacy | `0100F7E00C70E000` | 1.0.5 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Star Ocean The Second Story R | `010065301A2E0000` | 1.1.0 | Yes |  |
-| Stray | `010075101EF84000` | 1.0.0 | No | ⭐<br><a href="https://github.com/dnyan007"><img src="https://img.shields.io/badge/dnyan007-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="dnyan007"></a> |
-| 13 Sentinels: Aegis Rim | `01003FC01670C000` | 1.10 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Captain Toad: Treasure Tracker | `01009BF0072D4000` | 1.4.2 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Advance Wars 1+2: Re-Boot Camp | `0100300012F2A000` | 1.0.0 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| FANTASY LIFE i: The Girl Who Steals Time | `0100755017EE0000` | 1.5.0, 2.2.0 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Pokémon: Let's Go, Pikachu! | `010003F003A34000` | 1.0.2 | No | ⭐<br><a href="https://github.com/fireworksordie"><img src="https://img.shields.io/badge/fireworksordie-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="fireworksordie"></a> |
-| Pokémon: Let's Go, Eevee! | `0100187003A36000` | 1.0.2 | No | ⭐<br><a href="https://github.com/fireworksordie"><img src="https://img.shields.io/badge/fireworksordie-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="fireworksordie"></a> |
-| Viewfinder | `0100F9D023176000` | 1.0.0 | No | ⭐<br><a href="https://github.com/dnyan007"><img src="https://img.shields.io/badge/dnyan007-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="dnyan007"></a> |
-| SPY×ANYA: Operation Memories | `010089B01AB44000` | 1.0.1 | No | ⭐<br><a href="https://github.com/nomnomab"><img src="https://img.shields.io/badge/nomnomab-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="nomnomab"></a> |
-| Super Mario RPG | `0100BC0018138000` | 1.0.1 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| WarioWare: Get It Together! | `0100563010E0C000` | 1.0.0 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| LEGO 2K Drive | `0100739018020000` | 1.17 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| LEGO CITY UNDERCOVER | `010085500130A000` | 1.0.3 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| LEGO MARVEL Super Heroes | `01006F600FFC8000` | 1.0.1 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| Minecraft Dungeons II | `0100A7C01B792000` | 1.1.3.0 | No | ⭐<br><a href="https://github.com/intermission88"><img src="https://img.shields.io/badge/intermission88-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="intermission88"></a> |
-| The Witcher 3: Wild Hunt — Complete Edition | `01003D100E9C6000` | 4.04b | No |  |
-| Pokémon Mystery Dungeon: Rescue Team DX | `01003D200BAA2000` | 1.0.0 | No | ⭐<br><a href="https://github.com/shamonj03"><img src="https://img.shields.io/badge/shamonj03-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="shamonj03"></a> |
-| One Piece: Pirate Warriors 4 | `01008FE00E2F6000` | 1.0.0, 1.8.7 | No | ⭐<br><a href="https://github.com/codetz7"><img src="https://img.shields.io/badge/codetz7-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="codetz7"></a> |
-| FINAL FANTASY XII THE ZODIAC AGE | `0100EB100AB42000` | 1.1.0 | No | ⭐<br><a href="https://github.com/shamonj03"><img src="https://img.shields.io/badge/shamonj03-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="shamonj03"></a> |
-| FINAL FANTASY (Pixel Remaster) | `01000EA014150000` | 1.2.0 | No | ⭐<br><a href="https://github.com/shamonj03"><img src="https://img.shields.io/badge/shamonj03-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="shamonj03"></a> |
-| Battle Brothers | `0100C5000F294000` | 1.14.0 | No | ⭐<br><a href="https://github.com/marojiro"><img src="https://img.shields.io/badge/marojiro-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="marojiro"></a> |
-| The Hundred Line -Last Defense Academy- | `010093C0215B4000` | 1.2.1 | No | ⭐<br><a href="https://github.com/buinghia98"><img src="https://img.shields.io/badge/buinghia98-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="buinghia98"></a> |
-| DRAGON QUEST VII Reimagined | `0100A9D01C446000` | 1.0.0, 1.1.0, 1.2.0 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Sea of Stars | `01008C0016544000` | 1.0.45861, 2.0.59001, 3.0.60151 | No | ⭐<br><a href="https://github.com/Alliance-Sky"><img src="https://img.shields.io/badge/Alliance--Sky-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Alliance-Sky"></a> |
-| FANTASIAN Neo Dimension | `01001BB01E8E2000` | 1.0.0, 1.0.2 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| CRISIS CORE –FINAL FANTASY VII– REUNION | `01004BC0166CC000` | 1.0.0 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Batman: Arkham Knight | `0100ACD0163D0000` | 1.0.5 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| OCTOPATH TRAVELER | `010057D006492000` | 1.0.5 | No | ⭐<br><a href="https://github.com/Alliance-Sky"><img src="https://img.shields.io/badge/Alliance--Sky-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Alliance-Sky"></a> |
-| Xenoblade Chronicles 2 (coming in 0.1.10) | `0100E95004038000` | 2.1.0 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Xenoblade Chronicles 3 (coming in 0.1.10) | `010074F013262000` | 2.2.1 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Cult of the Lamb (coming in 0.1.10) | `01002E7016C46000` | 1.5.28 | No | ⭐<br><a href="https://github.com/bryan-era24"><img src="https://img.shields.io/badge/bryan--era24-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="bryan-era24"></a> |
-| Super Smash Bros. Ultimate (coming in 0.1.10) | `01006A800016E000` | 13.0.5 | No | ⭐<br><a href="https://github.com/bryan-era24"><img src="https://img.shields.io/badge/bryan--era24-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="bryan-era24"></a> |
-| OCTOPATH TRAVELER II (coming in 0.1.10) | `0100A3501946E000` | 1.1.1 | No | ⭐<br><a href="https://github.com/zelkibuilds"><img src="https://img.shields.io/badge/zelkibuilds-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="zelkibuilds"></a> |
-| THE HOUSE OF THE DEAD: Remake (coming in 0.1.10) | `010088401495E000` | 1.0.0, 1.1.0 | No | ⭐<br><a href="https://github.com/Sed-El"><img src="https://img.shields.io/badge/Sed--El-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Sed-El"></a> |
-| THE HOUSE OF THE DEAD 2: Remake (coming in 0.1.10) | `01007A3024D10000` | 1.0.0, 1.0.2 | No | ⭐<br><a href="https://github.com/Sed-El"><img src="https://img.shields.io/badge/Sed--El-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Sed-El"></a> |
-| The Legend of Heroes: Trails through Daybreak II (coming in 0.1.10) | `0100F6701FED4000` | 1.0.0 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Resident Evil 6 (coming in 0.1.10) | `01002A000CD48000` | 2.0.0 | No | ⭐<br><a href="https://github.com/aldotms89"><img src="https://img.shields.io/badge/aldotms89-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="aldotms89"></a> |
-| Ōkami HD (coming in 0.1.10) | `0100276009872000` | 1.0.0 | No | ⭐<br><a href="https://github.com/darth0n3"><img src="https://img.shields.io/badge/darth0n3-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="darth0n3"></a> |
-| MotoGP 25 (coming in 0.1.10) | `01006C7021024000` | 1.0.4 | No | ⭐<br><a href="https://github.com/ridhanwara"><img src="https://img.shields.io/badge/ridhanwara-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="ridhanwara"></a> |
-| Bluey: The Videogame (coming in 0.1.10) | `01008C2019598000` | 1.0.13 | No | ⭐<br><a href="https://github.com/Filip722"><img src="https://img.shields.io/badge/Filip722-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Filip722"></a> |
-| DRAGON BALL FIGHTERZ (coming in 0.1.10) | `0100A250097F0000` | 1.0.0 | No | ⭐<br><a href="https://github.com/dnyan007"><img src="https://img.shields.io/badge/dnyan007-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="dnyan007"></a> |
-| Crash Bandicoot N. Sane Trilogy (coming in 0.1.10) | `0100D1B006744000` | 1.0.0 | No | ⭐<br><a href="https://github.com/Sed-El"><img src="https://img.shields.io/badge/Sed--El-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Sed-El"></a> |
-| NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS (coming in 0.1.10) | `01005A20190A6000` | 1.70 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS (US release) (coming in 0.1.10) | `0100D2D0190A4000` | 1.70 | No | ⭐<br><a href="https://github.com/tapionallanaire"><img src="https://img.shields.io/badge/tapionallanaire-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="tapionallanaire"></a> |
-| Mega Man Star Force Legacy Collection (coming in 0.1.10) | `0100C99024EDE000` | 1.0.1 | No | ⭐<br><a href="https://github.com/ddagent"><img src="https://img.shields.io/badge/ddagent-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="ddagent"></a> |
-| Untitled Goose Game (coming in 0.1.10) | `010082400BCC6000` | 458752 | No | ⭐<br><a href="https://github.com/Alliance-Sky"><img src="https://img.shields.io/badge/Alliance--Sky-181717?style=flat-square&logo=github&logoColor=white" style="vertical-align: middle;" alt="Alliance-Sky"></a> |
+- Super Mario Odyssey (`0100000000010000`)
+- Mario Kart 8 Deluxe (`0100152000022000`)
+- The Legend of Zelda: Breath of the Wild (`01007EF00011E000`)
+- The Legend of Zelda: Tears of the Kingdom (`0100F2C0115B6000`)
+- Animal Crossing: New Horizons (`01006F8002326000`)
+- Metroid Dread (`010093801237C000`)
+- Super Smash Bros. Ultimate (`01006A800016E000`)
+- Persona 5 Royal (`01005CA01580E000`)
+- Hollow Knight: Silksong (`010013C00E930000`)
 
-<!-- PEANUTS end: the Supported games table -->
+0.2.3 was checked on an Anbernic RG406V (Mali-G57, PanVK): the update from 0.2.2.1 kept the built game, its save and the settings, and Super Mario Odyssey was built from its downloaded `.pnk` kit to the end and played into its opening. 0.2.2.1 was checked on an AYN Thor (Adreno 740): a build from scratch of DAVE THE DIVER, the game 0.2.2 stopped at "Making shaders for this phone", made its shaders and finished.
 
-The 0.1.9 release candidate installed over 0.1.8 on an AYN Thor with Adreno 740 and Turnip 27.0.0-R2, and it kept every save and the whole library. Metroid Dread made its shaders again in about half a minute and then played at 60 fps. Super Mario Odyssey held 60 fps in the Wooded Kingdom, Hogwarts Legacy played at 60 fps, and Trails in the Sky 1st Chapter played at 60 fps at its full resolution. DRAGON BALL Z: KAKAROT drew clean textures at 30 fps, and Breath of the Wild kept its sound at normal speed with a 30 fps cap. <!-- PEANUTS: what this release was checked on -->
+## Features
+
+What Peanuts Native has beyond running a game, and who made it. Everyone's work is under [Credits](#credits-and-license).
+
+The features, each with what it is, who made it and its pull requests:
+[CONTRIBUTORS.md, Features](peanuts-docs/project/CONTRIBUTORS.md#features).
 
 ## What you need
 
-- A dual-screen Android handheld. Peanuts Native is developed and tested on the AYN Thor. On a single-screen phone the
-  game still runs, without the companion.
-- Android 13 or later, a Snapdragon GPU with Vulkan 1.3, and 12 GB of RAM or more. A Turnip Vulkan driver is
+- An Android phone or handheld. A dual-screen Android handheld is recommended: the companion runs on its second
+  screen. Peanuts Native is developed and tested on the AYN Thor. On a single-screen phone the game runs too, without
+  the companion.
+- Android 13 or later, a Snapdragon GPU with Vulkan 1.3, and 12 GB of RAM recommended (less is fine
+  when the game runs fine on your phone). A Turnip Vulkan driver is
   recommended; the app can download one.
 - Android 12 (experimental): the app installs and opens, and the library, settings, imports and saves work, but games
-  need Android 13. Starting a game says so. <!-- PEANUTS: Android 12 support (app only) -->
+  need Android 13. Starting a game says so.
 - Free storage for the game and its build. Plan for the size of the game plus a few GB.
 - Your own `prod.keys`, your own firmware dump (a folder or a `.zip`) and your own game dump (NSP, XCI, either compressed
-  as NSZ or XCZ, or a dump folder), with its update. <!-- PEANUTS: .nsz and .xcz (issue #149) -->
+  as NSZ or XCZ, or a dump folder), with its update.
 
 ## Your keys and games
 
@@ -183,23 +130,26 @@ After an app update, rebuilding every game is strongly recommended: hold the cov
 - **Console mode**: Docked or Handheld, for all games in Settings and per game on its page. It can also be changed
   while the game runs, from the in-game panel.
 - **Resolution scale** (first version): 0.5x to 2x of the size the game draws at. Not every effect follows it.
-- **Mods & Cheats**: hold the cover, then **Mods & Cheats**. Cheats work for every game: add a cheat file, a zip or a
-  folder, and each cheat has a switch that works at once, also from the in-game panel's **Mods** tab. Install a mod
-  from a folder or a zip. It is on
-  from the game's next start, and each mod has a switch and a delete button. A mod that changes the game's code gets
-  a build with mods, which starts by itself (it waits while another build runs). Until that build is ready, **Play**
-  says when it will be, so the game never opens your modded save without its mod. After a failed build, tap **Build
-  with mods** to try again. <!-- PEANUTS: issue #514 -->
+- **Mods & Cheats**: hold the cover, then **Mods & Cheats**. Add cheats or mods from a file, zip or folder; each one
+  has its own switch, also in the in-game panel's **Mods** tab. A mod that changes the game's code gets its own build,
+  and **Play** waits for it, so a modded save never opens without its mod.
 - **Saves**: back up, restore, import and **Delete save data** on the game's **Saves** tab.
+- **Saves folder**: Settings › Library › Add folder › **Saves** puts every game's save in one folder you pick, each in a
+  folder named after its title ID (`0100…`), so a sync app such as Syncthing can reach them. Your saves are copied there first
+  (nothing is deleted), and a game with a different save in each place asks which one to keep. **Turn off** copies them back
+  the same way. A game with its own save folder (its **Folders**) keeps that one. Needs All files access. Beside each save the app
+  keeps working files that a sync app should leave out: `*.lock`, `*.work`, `*.new`, `*.re`, `*.restore`, `*.restore-set`, `*.old`,
+  `*.pend1`, `*.pend2` and `.*.copying` (in Syncthing, the folder's Ignore Patterns).
 
-A game can also be built on a computer and pushed to the device: see [BUILDER.md](peanuts/docs/BUILDER.md). The builder is tested
-on macOS and Linux. Windows is written but not tested yet. On Linux it also builds four games whose shaders are
-Oodle-compressed or in Unreal archives; for the Oodle ones it compiles a separate open-source decoder (ooz,
-GPL-3.0-or-later), which is used on the computer only and is not part of the app.
+A game can also be built on a computer and copied to the device. On Windows and Linux,
+[Peanuts Native Builder](https://github.com/davdxpx/peanuts-native-builder), the official Peanuts Native Builder, does it
+in one window: drop the game on it, and it builds the game and copies it to the device over USB. Get it from its
+[latest release](https://github.com/davdxpx/peanuts-native-builder/releases/latest). On macOS a script does the
+same: see [BUILDER.md](peanuts-docs/development/BUILDER.md).
 
 ## Companions
 
-Open Settings, then Screens, then Dual-screen companions, to see every companion and every release of it. You can install, update, remove or
+Open Settings, then App, then Companions, to see every companion and every release of it. You can install, update, remove or
 roll back to an earlier release, and each download is checked against its published checksum before it is used.
 Without the internet, **Install from file** there takes a companion's `.dsmod.zip` from the device, with the same checks. A
 game without a companion shows its live stats on the bottom screen, or its cover, or leaves the screen to Android
@@ -214,70 +164,177 @@ The companions themselves are published in
 **Is this piracy?** No. It runs only a dump of a game you own, made from your own console, and ships no game code,
 firmware or keys.
 
-**My game update is different from the table. Will it work?** The game's page tells you. Some games support more than
+**My game update is different from [the table](https://github.com/davdxpx/peanuts-kits#supported-games). Will it work?** The game's page tells you. Some games support more than
 one update; others need the exact one listed. For an unsupported update the app asks before building, and the result
 may not start.
 
 **Can I share my built game or its shaders?** No. Both are made from your own game's files. Share nothing derived
 from a game, and point other players to their own dump instead.
 
-**Does the companion slow the game down?** Very little. The games above hold their frame rate with the companion
-running.
+**Does the companion slow the game down?** Very little. The [supported games](https://github.com/davdxpx/peanuts-kits#supported-games) hold
+their frame rate with the companion running.
 
-More questions and troubleshooting: [FAQ.md](peanuts/docs/FAQ.md).
+More questions and troubleshooting: [Questions and answers](peanuts-docs/players/faq/README.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](peanuts/docs/CONTRIBUTING.md) for adding a game, fixing a bug and testing on a device. Run
-`sh peanuts/scripts/install-hooks.sh` once after cloning.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting problems, fixing bugs, and testing on a device.
+Game profiles, game-specific issues, and build kits are managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits).
+Run `sh scripts/install-hooks.sh` once after cloning.
+
+Which folder holds what: the table in [AGENTS.md](AGENTS.md#the-repository). Every doc, for players and for developers, is in
+`peanuts-docs/` ([the index](peanuts-docs/README.md)).
 
 ## Credits and license
 
-Peanuts Native is a fork of [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) by moceure, which does the
-real work of running Switch games natively on Android and is built on [nxnative](https://github.com/seedds/nxnative)
-by seedds (MIT). Some fixes are adapted from [nx2android](https://github.com/shirai91/nx2android) (MIT).
-The Miis are drawn with the colour tables and face layout of [vee](https://github.com/j0lol/vee) (MIT) and their textures decoded with
-[bcdec](https://github.com/iOrange/bcdec) (MIT). <!-- PEANUTS: the Mii drawing's sources (android/NOTICE.md) -->
-Animal Crossing: New Horizons' 60 fps choice uses [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) v1.4.5 by tmouh
-(CC BY-NC 4.0), converted to rows of changed bytes (`dm/games/01006F8002326000/speedfix60/NOTICE.md`). <!-- PEANUTS -->
+Peanuts Native is based on [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) by moceure, built on
+[nxnative](https://github.com/seedds/nxnative) by seedds (MIT). The companion runtime and package format come from
+[Eden Duo](https://github.com/igawa6/eden-duo).
 
+The `.pnk` build kit format and Ed25519 signature verification library ([pnk-crates](https://github.com/davdxpx/pnk-crates)),
+[peanuts-kits](https://github.com/davdxpx/peanuts-kits),
+[Peanuts Native Builder](https://github.com/davdxpx/peanuts-native-builder), and
+[Mistel](https://github.com/davdxpx/mistel) (`.mncf` cheat files, with the Mistel contributors, MIT) are developed by
+[davdxpx](https://github.com/davdxpx).
 
-The companion runtime and package format come from [Eden Duo](https://github.com/igawa6/eden-duo).
+Some fixes are adapted from [nx2android](https://github.com/shirai91/nx2android) (MIT). Miis are drawn with
+[vee](https://github.com/j0lol/vee) and [bcdec](https://github.com/iOrange/bcdec) (both MIT). Animal Crossing: New
+Horizons' 60 fps choice uses [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) v1.4.5 by tmouh
+(CC BY-NC 4.0). Frame generation is ported from Eden and lsfg-vk.
 
-Contributors: <!-- PEANUTS begin: the contributor list of this fork -->
+### Contributors
 
-- [intermission88](https://github.com/intermission88): the builder for PC, Mac and Linux (`peanuts/docs/BUILDER.md`, pull request #13), the profiles of Kirby's Return to Dream Land Deluxe, Kirby and the Forgotten Land, Super Mario 3D World + Bowser's Fury, Tetris Effect: Connected and Digimon Story Time Stranger (pull requests #34, #84, #83, #330 and #269), the guide for adding a game (`peanuts/docs/NEW-GAME.md`, pull request #34), total play time and the stats page on the bottom screen (pull requests #282 and #289), names in STORY OF SEASONS: Grand Bazaar, EA SPORTS FC 27's second controller and the NVN sampler builder's getters (pull requests #354, #284 and #268), the PC tools on Windows (pull request #328), fixes to the on-device packer, the release notes popup and the Unreal shader step (pull requests #37, #35 and #71), the profiles of 13 Sentinels: Aegis Rim, Captain Toad: Treasure Tracker, Advance Wars 1+2: Re-Boot Camp, Super Mario RPG, WarioWare: Get It Together!, LEGO 2K Drive, LEGO CITY UNDERCOVER, LEGO MARVEL Super Heroes and Minecraft Dungeons II (pull requests #384, #380, #382, #443, #430, #460, #368, #469 and #479), the overlay's pill and the stats page's console mode and frame rate cap (pull requests #538, #516 and #523), packs built on Windows on every thread (pull request #481), Oodle and Unreal shaders in the builder on macOS (pull requests #70 and #72), Sort beside Find on Home (pull request #557), Kirby and the Forgotten Land's frame limits on the game's own clock (pull request #624), small Unreal heap blocks that PhysX can use (pull request #551), multisample resolves into a smaller texture (pull request #629), LEGO MARVEL Super Heroes' streets no longer drawn as noise (pull request #729), and Resolution scale for integer render targets (pull request #734).
-- [davdxpx](https://github.com/davdxpx): the issue and discussion forms rebuilt from the ground up, with a game catalog that also keeps the Supported games table up to date (pull request #175), building from .nsz and .xcz files, the launcher and companion on the second screen, Swap screens, the GPU driver page, Share build log, game icons that outlive their NSP, companion release notes, mod folders left out of the library and Import pack (pull requests #249 and #260), Settings in ten sections with one search (pull requests #315 and #312), users with pictures, Miis and Who's playing? (pull request #321), the Mali PanVK pointer (pull request #296), Tomodachi Life's clock and boot crash fixes (pull requests #336 and #345), the build queue (pull request #448), cheats for every game and the in-game Mods tab (pull requests #436 to #441), the game page's areas (pull requests #445 to #447), saves for each user (pull requests #432 and #442), TV and monitors (pull request #407), sound that follows the game's pace (pull request #399), the GPU clock floor on Snapdragon 8 Gen 2 and 8 Gen 3 (pull request #457), a build queue that a game which crashes, hangs or fills the storage never holds up (pull request #555), several game, update and DLC folders in one library (pull request #696), a quick Y on a cover that opens the game page (pull request #704), a build watchdog that lets a long shader step on a slow phone finish (pull request #813), the Mods switch under App in Settings (pull request #827), the in-game menus: a game menu, a quick menu with its tabs on a rail, one menu at the right or on the bottom screen, and a quick menu button of your own (pull requests #678 to #680), and many smaller fixes across the app.
-  The largest of it is incremental builds (`peanuts/docs/INCREMENTAL-BUILD.md`): each stage of the phone's build keeps what an earlier build made, addressed by the exact inputs it came from (a shader by its part of the profile, a code module by the patches its build ID takes, a game file by its SHA-256), checks a sample of it against a fresh translation byte for byte, and makes again only what changed. An Import again of Animal Crossing: New Horizons on an AYN Thor went from 7 min 31 s to 1 min 2 s, with the same pack to the byte. <!-- PEANUTS -->
-- [elliott-groves](https://github.com/elliott-groves): development builds that install beside the Peanuts Native app (pull request #60).
-- [tapionallanaire](https://github.com/tapionallanaire): building the APK on Windows (pull request #54), the Hogwarts Legacy, Trails in the Sky 1st Chapter, Trails in the Sky 2nd Chapter and Double Dragon Revive profiles (pull requests #95, #221, #164 and #197), the shader readers for Level-5 archives (pull requests #230 and #243), the Unreal 4.27 allocator's page alignment (pull request #236), the Advance Wars 1+2: Re-Boot Camp memory pool and FINAL FANTASY TACTICS update 1.2.0 (pull requests #231 and #228), the FANTASY LIFE i: The Girl Who Steals Time profile (pull request #224), the translator fix for bindless handles reloaded from local memory (pull request #572), texture and sampler handles resolved against the executing pools (pull request #785), Hogwarts Legacy's opt-in thermal cap (pull request #513), Trails in the Sky 1st Chapter update 1.0.8 and FANTASY LIFE i: The Girl Who Steals Time update 2.2.0 (pull requests #783 and #800), the occlusion and flush game options (pull request #818), a game language the game lacks becoming one it has (pull request #639), and profiles, code builds and notes for more games, some still being brought up (pull requests #575, #578, #579, #645 and #657).
-- [dnyan007](https://github.com/dnyan007): the DRAGON BALL: Sparking! ZERO profile, its allocator start-up fix and 60 fps, the sync of GPU-written terrain into block-compressed textures (pull requests #168, #167, #290 and #302), and the Stray and Viewfinder profiles at 60 fps (pull requests #379 and #426).
-- [skyhong2002](https://github.com/skyhong2002): STEINS;GATE RE:BOOT 1.0.4, standalone NUP updates in the library, and Prepare surviving a missed job status read (pull requests #192, #185 and #181).
-- [ssv0225](https://github.com/ssv0225): the New Pokémon Snap profile with its DRPF archive reader for the shader split and the NVN memory pool builder's getters, and the shader tools running on Linux (pull requests #307, #308, #309 and #310).
-- [999sian](https://github.com/999sian): Yoshi's Crafted World on Android, with samplers chosen by the view's format, streamed mip levels, bounded draw ranges and buffer-texture classes (pull request #140).
-- [ts-miller](https://github.com/ts-miller): the encoder opcodes for occlusion queries (pull request #263), the frame rate cap in the GPU clock floor (pull request #220), and textures written one texel at a time without long stalls (pull request #403).
-- [shamonj03](https://github.com/shamonj03): the Pokémon Mystery Dungeon: Rescue Team DX profile with its start hang fix (pull request #502), textures the game filled before their first use (pull request #419), dual-source shader outputs (pull request #420), two fixes to the shader split (pull requests #417 and #418), and profiles for two more games (pull requests #776 and #802).
-- [fireworksordie](https://github.com/fireworksordie): the Pokémon: Let's Go, Pikachu! and Let's Go, Eevee! profiles (pull request #245), and depth and stencil state set again in each render pass on Qualcomm's driver (pull request #252).
-- [nomnomab](https://github.com/nomnomab): the SPY×ANYA: Operation Memories profile (pull request #332).
-- [danielcamilo1](https://github.com/danielcamilo1): the CRT filter (pull request #397), and socket waits that no longer hold up a stop of all threads (pull request #611).
-- [g0giberry](https://github.com/g0giberry): NVN samplers that no longer flash the picture in Super Mario Odyssey (pull request #521), and a Vulkan performance series for Android: push descriptor updates that write only what changed (pull request #503), scoped barriers (pull requests #505 and #562), uniform buffer updates held until their next use (pull request #563), the GPU clock floor under a frame rate cap (pull request #506), frame generation pacing that no longer feeds its own slowdown (pull request #526), and unmounting game and add-on content (pull request #528).
-- [gerdguerrero](https://github.com/gerdguerrero): Fire Emblem Engage 2.0.0's memory alignment (pull request #540).
-- [thehobbit85](https://github.com/thehobbit85): games with more than 64 add-on files (pull request #689), shader libraries taken from the cache only with the split package they were built from (pull request #690), the shader library copy that finishes on a microSD card (pull request #692), a game file cut off while it was copied named on its card with what to do (pull request #697), and the upstream marker check (pull request #708).
-- [zelkibuilds](https://github.com/zelkibuilds): the importer and its tests building on macOS (pull request #549), and Android results in a game's notes (pull request #548).
-- [Tauburn42](https://github.com/Tauburn42): Trails in the Sky 1st Chapter's dynamic resolution leaving its minimum, with GPU timestamps in segments (pull request #822).
-- [Alliance-Sky](https://github.com/Alliance-Sky): dynamic state set at every draw on Qualcomm's driver before 512.800 (pull request #767), and a new game's profile (pull request #659).
-- [buinghia98](https://github.com/buinghia98): MVGL archives with 24-byte entries in the shader tools, and a new game's profile (pull requests #751 and #752).
-- [bryan-era24](https://github.com/bryan-era24): a memory setting and Android notes for two games (pull requests #718 and #719).
-- [marojiro](https://github.com/marojiro): a new game's profile (pull request #747).
-- [codetz7](https://github.com/codetz7): a new game's profile (pull request #714).
-- [aldotms89](https://github.com/aldotms89): the Resident Evil 6 profile (pull request #655), the rewriter's scheduled offset jump tables through x18 (pull request #654), and both MT Framework ARC v7 entry sizes in the shader split (pull requests #653 and #1031).
-- [Sed-El](https://github.com/Sed-El): the THE HOUSE OF THE DEAD: Remake, THE HOUSE OF THE DEAD 2: Remake and Crash Bandicoot N. Sane Trilogy profiles (pull request #623 for Crash), igArchive version 12 in the shader split (pull request #973), the rewriter's table base between the check and the load (pull request #863), and FlushAudioOutBuffers for stopped streams (pull request #974).
-- [ridhanwara](https://github.com/ridhanwara): the MotoGP 25 profile (pull requests #841 and #1060), and BC alias writes copied only when a read needs them (pull request #824).
-- [darth0n3](https://github.com/darth0n3): the ŌKAMI HD profile (pull request #986).
-- [Filip722](https://github.com/Filip722): the Bluey: The Videogame profile (pull request #1046), descriptor invalidation scoped to removed texture mappings (pull request #1059), and attachment checks reused within a draw (pull request #1054).
-- [ddagent](https://github.com/ddagent): the Mega Man Star Force Legacy Collection profile (pull request #884), NVN virtual-pool buffers across the GPU and CPU paths (pull request #883), and the two-argument InitializeGesture (pull request #912).
-- [ArchOwlen](https://github.com/ArchOwlen): the first issue and discussion forms (pull request #5).
-<!-- PEANUTS end -->
+#### [@intermission88](https://github.com/intermission88) | Core team & community manager
 
-The project as a whole is licensed GPL-3.0-or-later. Frame generation (ported from Eden and lsfg-vk) and other
-components carry their own licenses; see `android/NOTICE.md` and `dm/third_party/README.md`.
+<details>
+<summary>Contributions</summary>
+
+- **Brought to Peanuts Native:** 13 Sentinels: Aegis Rim, Advance Wars 1+2: Re-Boot Camp, AO Tennis 2, Captain Toad: Treasure Tracker, Digimon Story Time Stranger, EA Sports FC 27, Kirby and the Forgotten Land, Kirby Star Allies, Kirby's Return to Dream Land Deluxe, LEGO 2K Drive, LEGO CITY UNDERCOVER, LEGO MARVEL Super Heroes, Mario Kart 8 Deluxe, Minecraft Dungeons II, STORY OF SEASONS: Grand Bazaar, Super Mario 3D World + Bowser's Fury, Super Mario RPG, Tetris Effect: Connected, Tomodachi Life: Living the Dream, WarioWare: Get It Together!
+- **The builder for PC, Mac and Linux:** With packs on every thread on Windows, and Oodle and Unreal shaders on macOS and Apple Silicon. (#13, #70, #72, #328, #481, #889)
+- **Stats on the bottom screen:** Play time, the stats page, its console mode and frame rate cap, its new look, frame generation's pill and a pause button. It follows the app's theme. (#282, #289, #523, #955 to #957, #1410, #1789, #1853, #2457)
+- **The overlay's pill:** And an overlay that hides while the stats page shows, the in-game menu's look, its settings on one row each, and the table in the same look. (#516, #538, #1201, #1419, #1658)
+- **Sort on Home:** By last played, name, recently added and play time. (#557)
+- **Graphics:** The CRT filter's Dot matrix and LCD3x looks, and the filter on the bottom screen's companion too. (#1543, #1548)
+- **Project:** The guide for adding a game (`peanuts-docs/development/NEW-GAME.md`). (#34)
+- **Graphics:** Multisample resolves into a smaller texture, Resolution scale for integer targets, images viewed in the format the shader declares, and movie colours by the stream. (#629, #734, #962, #1094)
+- **Speed:** Kirby and the Forgotten Land's frame limits on its own clock, caps for games that pace by whole refreshes, and a lock that can spin before it sleeps. (#624, #963, #992)
+- **Games:** LEGO MARVEL Super Heroes' streets, EA SPORTS FC 27's second controller, names in STORY OF SEASONS: Grand Bazaar, small Unreal heap blocks, and the release notes popup on Android 13. (#35, #551, #729)
+- **Tools:** The on-device packer keeps ptcl shaders, the Unreal shader step on exFAT drives, the NVN sampler builder's getters, and a title's icon beside its .nup. (#37, #38, #71, #268)
+- **The overlay:** A live frame-time graph, 1% low and chip temperature.
+- **Games:** Kirby's frame stalls through texture placement, Mario Kart 8 Deluxe packs with update 4.0.1, Tomodachi Life on the AYN Thor, Digimon Story Time Stranger's errors and Tetris Effect's launch crash. (#40, #86, #114)
+- **Games:** EA SPORTS FC 27's black pictures and its update at 60 fps, Frostbite games no longer held at 30 Hz, Minecraft Dungeons II's GPU hang at the boat, and AO Tennis 2's white crowd. (#2402, #2447, #2448, #2451, #2466)
+- **Graphics:** Kirby and the Forgotten Land's trees and star door frames: a vertex input no attribute feeds reads (0, 0, 0, 1). (#1702)
+
+</details>
+
+#### [@davdxpx](https://github.com/davdxpx) | Co-Lead & Chief Architect
+
+<details>
+<summary>Contributions</summary>
+
+- **Brought to Peanuts Native:** Tomodachi Life: Living the Dream
+- **Peanuts Local:** Local wireless play on the same Wi-Fi: the co-op module, the host's side, player IDs, rooms to host and join, the Players tab with Remove, and the guide. Big packets go over the room's own link, and every player runs on the host's clock, so phones with different screens stay in step. Just press Play, then make or join a room in the game, for every game Home shows. (#1221 to #1226, #1483, #1505, #1663, #2173)
+- **Peanuts Online:** Online play on Nextendo Network with each user's own account. The game page and the quick menu's Online card say whether and as whom a game plays online, and your Nextendo friends, play history and what friends see are in the app. Mario Kart 8 Deluxe is the first game. The Nextendo provider is switched off for now, since Nextendo has shut down its servers, and its code stays. (#2267, #2269 to #2276)
+- **Controllers:** Each controller drawn as it really looks and live, every controller in one place with Test every button, and a Players window: the handheld is player 1, and a friend joins with L and R. (#2015, #2043, #2044)
+- **CTGP Deluxe in Mario Kart 8 Deluxe:** Converts the original download on the device: all 64 tracks, 16 extra cups beside the game's own, title screen, speedometer, second music, song titles, records and trophies of their own. Add again and a picked atmosphere folder never make a second copy. (#1135, #1256, #1489, #1493)
+- **amiibo:** A stand of the host's own with no keys, the amiibo area of a game's page with import, and the card, tab and show while a game looks for one. (#711 to #713, #1329)
+- **Home:** Five views, the phone dock, filter tabs only where there are games, Continue and New, the jump by letter, the tablet split, the pad's own buttons, and long libraries that stay quick. (#897, #1115)
+- **Themes and pictures:** Ten themes beside Classic over both screens, and a cover and banner of your own for every game. Themes can redesign almost every part of the app, with a Glass switch and the Lens look, and the bottom screen's start frame and stats follow the theme. (#1095, #1107, #1938, #2324, #2457)
+- **Incremental builds:** Each stage of a phone build keeps what an earlier build made, by its exact inputs, checks a sample byte for byte and makes again only what changed, with a full check later while the phone charges. An Import again of Animal Crossing: New Horizons went from 7 min 31 s to 1 min 2 s on an AYN Thor. (#150)
+- **Faster shader split and rewrite:** Yaz0 in C (Mario Kart 8 Deluxe's split from 8:09 to 16 s on the phone), the walk of a .nup by its nodes, and the code rewrite on the fast cores. (#150)
+- **Build queue:** Games build one after the other while you are away, wait for heat, battery and play, and a game that crashes, hangs or fills the storage never holds the next one. (#448, #555, #813)
+- **Build from the game page:** Base, update and DLC as cards, the Builds page that follows every build, a percent that follows the time, Only while charging and Overnight. (#1037, #1039, #1131)
+- **Update found:** A newer update or DLC beside a built game says so on its cover, and one tap builds it in. (#150)
+- **Build kits:** Each game's tables as a signed kit with no code in it, fetched only once the player allows it, for an app of 35 MB instead of 86. From 0.2.0 each app line reads its own kits release, each kit names the oldest app that reads it, and an unsigned kit brings no code. (#1104, #1140, #1228, #1261, #1845, #2097, #2063)
+- **Shader updates:** After an app update, a game with a shader delta prepares only the shaders that changed: Tomodachi Life kept 14,271 of its 14,469 on an AYN Thor. (#1812, #2072)
+- **Build kit versions:** Every game's build kit says what each of its versions brought and who made it. (#1347)
+- **From the big app to the small one:** Built games keep playing without a kit and without internet, and the first build asks in plain words. (#1346)
+- **Building from .nsz and .xcz:** Compressed files in the app and in the desktop builder, rebuilt below the reader. (#186)
+- **Share build log:** One zip with everything a build left. (#139)
+- **Import pack:** A pack made on a computer or another phone, before the first build. (#260, #404)
+- **Builds:** One packer job at a time, XCI files read from their secure partition (Hyrule Warriors: Age of Calamity), damaged files named at the import, one progress bar for every build, about 10 MB less app, and the pack's pairs made on the phone. (#151, #404, #764, #1089)
+- **Builds:** The 0.1.11 hotfix: Hogwarts Legacy and other big games find their shaders without running out of memory, Xenoblade Chronicles: Definitive Edition and Hades build on the phone again, DLC of a newer key generation imports, a stopped build offers the kit download and says where and why it stopped, and a game's page no longer stalls. Sparking! ZERO's code rewrite runs first and alone again, a stopped build stays stopped after a restart, Pause and Build all say what they do, and the build kit download shows how far it is, with Hide and Cancel. (#1474, #1475, #1477, #1478, #1484, #1506, #1508, #1510, #1514, #1518, #1523, #1528, #1529)
+- **Storage:** Clear storage says what goes first and shows that it counts, Free up space says that it deletes, and backups leave out the keys. (#1485, #1520, #1530)
+- **Builds:** A build that fails says why, with an ID of its own and Retry only where a retry can help; a game that closes is told by where it happened, and crash logs name the game's thread and the code it was in. (#1498, #1500, #1501)
+- **App:** Allow file access as one row on Home, and a companion's Remove, its versions list, a mod's switch and an amiibo import that show they are working. (#1522, #1531, #1532)
+- **Cheats for every game:** Code cheats on Android, live status and reload, import of zip, txt and folders in every common layout, the Mods & Cheats page, the in-game tab and number fields. (#436 to #441)
+- **Cheats after a game update:** A cheat file keeps working on a newer version of the game: each place is found again by the code around it and checked before a cheat writes there. (#677)
+- **Save cheats as a ZIP:** The cheats you added leave the app again, byte for byte, in the folders a Switch with Atmosphère reads. (#1330)
+- **Mod kits:** A ported mod's conversion as a signed kit with versions, What's new, Update and Go back, CTGP Deluxe first. (#1343)
+- **Code mods with hooks:** exlaunch modules start, their hooks work and the Mods card says so (Pokémon Compass), and Cobalt for Fire Emblem Engage gets an SD card and its plugins. (#1101, #1133, #1497)
+- **.pchtxt patches:** Applied as they are, no PC and no IPS, and Ryujinx zips install as they are packed. (#1092)
+- **A mod's own shaders:** Models and effects a mod brings draw completely, its shaders are translated once. (#1147)
+- **DLC mods and the order of mods:** A mod for a DLC changes that DLC, and you choose which mod wins. (#1091, #1253)
+- **In-game menus:** The game menu for the session, the quick menu with its tabs, two menus, one menu or the bottom screen, and a quick menu button of your own. (#678 to #680)
+- **Smooth Experience:** Games start with their cover instead of logs and notices, and tester messages only in Developer view. (#852)
+- **Pop-ups:** Short messages that slide in over the game and go on their own, with a second line, ones that stay until you act, and the app's look. Every dialog has the same clean spacing and edges. (#1139, #1868, #2432, #2433)
+- **On-screen controller:** Every button, stick and the D-pad on its own: drag it, size it from 0.5x to 4x, hide it or reset it, with touches that feel right between buttons and on the D-pad. A settings page with a live preview, a layout for each game, colours and a flat, bold look, sticks that sit under your thumb or turn the camera with a swipe, controls that hide while a controller is in use, Home, Capture and buttons that press several at once, a game's own settings, and layouts shared as .pnc files or brought over from RetroArch. (#2302, #2303, #2309, #2419 to #2423, #2426, #2427)
+- **The cover lifts into the game:** It grows out of Home into the start screen. (#1099)
+- **Game page:** The game at the left and its areas at the right, the same on phones, explained on the second screen, opened with a quick Y, with the shader update as one quiet line. (#445 to #447, #704, #840)
+- **Settings:** Ten sections, one search, the bottom screen that explains each row, About with Peanuts cracked, and an icon of its own for every row and folder. On a phone every section is on one screen with what it is set to. (#312, #315, #405, #827, #1118, #2359)
+- **Users and Miis:** Users with pictures, Miis drawn from your own firmware, an editor, import from other emulators, and the question Who's playing? at the start. Built for one screen and a controller, and a Mii editor with no dead ends. (#321, #400, #1809, #1903)
+- **Saves for each user:** The Saves tab and Settings work on the save of the user you pick, and a save can be copied to another user. (#432, #442)
+- **First-run setup:** One question at a time, and the peanut cracks open as you go. After an update Set up works and built games stay, and a phone whose folder picker shows nothing has a way past. (#698, #1464, #1504)
+- **Several game folders:** Games, updates and DLC from the phone and the SD card in one library. (#696, #1024)
+- **Frontends:** The Frontend folder for Cocoon and others, and covers and banners from ES-DE and Cocoon. (#681, #1137)
+- **Menu sounds:** A soft tone for each step, choice and Play, with one switch shared with the in-game menus. (#1019)
+- **App updates:** A page with the whole notes, a download that goes on where it stopped, every failure in words, and a Changelog in Settings. Hotfix versions and a Beta channel: the update page marks a beta, and the switch works at once. (#1344, #1345, #1481, #1502)
+- **GPU driver page:** Picking and adding a driver, and Mali phones pointed to a PanVK build that can run games. (#106, #296)
+- **The launcher on the second screen:** The focused game, its build or the logo on the bottom screen, with motion, a start page and the pad's buttons. (#94)
+- **Swap screens:** The game on the other display and the companion on the built-in one, also after Recents. (#136)
+- **Companions on every device:** From the in-game menu, beside the game with a controller, on a TV, and Settings, Screens that fits the device. (#1134, #1146, #1200)
+- **TV and monitors:** A TV is never taken for the second screen, Play on the TV is a choice, and the AYN Odin 2's hidden screen is not used. (#407, #1217, #1342)
+- **Companion versions:** A page for each version with its notes as text, and a companion screen without system bars or a frozen Back. (#104, #191)
+- **App:** Covers that outlive their NSP, controller focus on Home's filters, dump folders in every layout, mod folders kept out of the library, builds known by their build, and a wrong keys file that changes nothing. (#101, #105, #171, #249, #404, #862)
+- **App:** The Games page in About with search and a page for each game, the quick menu's Peanuts tab, the PC link to the desktop builder, Add mod from the browser, the second screen's brightness, decrypted amiibo dumps with their game data, the SD card and USB folder picker, and pages without the status bar in landscape, and a frame rate cap list that before a game's first run shows only the caps it takes. A game without Display Fill says so. (#1768, #1776, #1777, #2017, #2064, #2098, #2299, #2431, #2424, #2068)
+- **Sound:** Sound that follows the game's pace, so games that slow down no longer drop it. (#399)
+- **Speed:** The GPU clock floor that reaches 8 Gen 2 and 8 Gen 3, and pipelines and transform feedback captures learned and made before the next start. (#457, #710)
+- **Graphics:** Breath of the Wild's blocky glow. (#178)
+- **Games:** Tomodachi Life: Living the Dream: its clock through sleep and restarts, and its boot crash. (#336, #345, #365)
+- **Issue forms and the game catalog:** Seven forms and the Supported games table from one source, kept up to date by themselves. (#175)
+- **Project:** Reviews of pull requests and answers to issues, the publishing checks in CI and for a contributor's clone, the pull request template, tests that never reach the real repository, the list of protected files, the launcher icon, and this list. (#102, #1111 to #1113, #1129, #1262, #1337)
+- **Games:** A fix for Hades on Android 15 and later, for Super Smash Bros. Ultimate's Adventure crash, and for the stall of games whose sound renderer has no effects. (#1905, #1917, #2016)
+- **Get mods:** The mods tried in Peanuts Native, from their makers' own sites, in a game's Mods tab. (#2099)
+- **App:** Frame generation on for one game and off for another, Landscape (fixed) and Reverse landscape (fixed), skins for the on-screen controller with ARMSX2's layouts and skins taken as they are and one .pnc file that keeps everything, a floating stick that starts under the thumb, a cross D-pad and each button's own opacity and color, Home's buttons as one compact bar, and an icon for every new row. (#2527, #2534, #2567, #2568, #2700, #2702)
+- **Builds:** The 0.2.1 fixes: a card that no longer asks to build again after a good build, a game with a second program made into one .nup, mods that reach the game, Luigi's Mansion 3 and Tears of the Kingdom with their settings of 0.1.11 again, Monster Hunter Rise at the merchant, run logs with only what the player changed, What's new only while a newer build kit waits, Settings' sidebar at full height on a wide screen, and touch on MediaTek phones. (#2655 to #2659, #2661, #2664, #2669, #2673, #2678, #2681, #2684, #2717, #2719, #2803)
+- **.pnk build kits and pnk-crates:** Single-file .pnk build kit format with manifest, digests, Ed25519 trust, delegation, and revocation verification, and feed verification in the shared GPL-3.0 pnk-crates library, integrated into every APK with the import screen. (#3458 to #3461, #3595)
+- **peanuts-kits:** Signed kit catalog repository with CI validation, rolling release pipeline, game profiles, kit updates, kit-in-progress tracking, and the searchable supported games list.
+- **Peanuts Native Builder:** Official desktop builder app for Windows and Linux that builds games on a computer and copies them over USB.
+- **Mistel (.mncf):** The .mncf cheat format library with the Mistel contributors (MIT).
+
+</details>
+
+#### [@tapionallanaire](https://github.com/tapionallanaire) | Core team & backend developer
+
+<details>
+<summary>Contributions</summary>
+
+- **Brought to Peanuts Native:** Batman: Arkham Knight, CRISIS CORE –FINAL FANTASY VII– REUNION, Double Dragon Revive, DRAGON QUEST VII Reimagined, FANTASIAN Neo Dimension, FANTASY LIFE i: The Girl Who Steals Time, Hogwarts Legacy, NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS, NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS (US release), The Legend of Heroes: Trails beyond the Horizon, The Legend of Heroes: Trails through Daybreak II, Trails in the Sky 1st Chapter, Trails in the Sky 2nd Chapter, Xenoblade Chronicles 2, Xenoblade Chronicles 3, Xenoblade Chronicles: Definitive Edition
+- **Load NSP and XCI directly:** Uncompressed files build and play in place, without a second copy. (#1183)
+- **Guest Vulkan:** The presentation path for games that bring their own Vulkan renderer. (#996)
+- **EGL and OpenGL ES:** Forwarded on Android and shared with NVN, for STORM CONNECTIONS. (#843, #844, #847, #850, #853)
+- **Xenoblade Chronicles:** Definitive Edition, 2 and 3 on Android. Xenoblade Chronicles 2 and Definitive Edition at 60 fps. (#639 to #642, #645, #1538, #1539)
+- **Graphics:** Texture and sampler handles against the executing pools, bindless handles from local memory, 64 KB packaged tiles, small layered targets that wait for their pipeline, cheaper texel buffers, and no NaN in FINAL FANTASY RESONANCE's light. (#567, #572, #785, #838, #1079, #1172)
+- **Games:** Hogwarts Legacy with its thermal cap and Hogsmeade at 60 fps, the Trails games, FANTASY LIFE i, Batman: Arkham Knight's roads, and groundwork for Trails beyond the Horizon and Borderlands 3. (#513, #580, #657, #1157 to #1159, #1173)
+- **Import:** An update that carries the whole game imports over a base without its own, and a game starts in a language it has. (#639, #881)
+- **Tools:** Readers for Level-5 and PH3 archives, the APK built on Windows, and the pull request readiness checks. (#54, #836, #1000, #1128)
+- **Games:** FINAL FANTASY TACTICS 1.2.0, Advance Wars 1+2's memory pool, the Unreal 4.27 allocator's page alignment, new versions of Trails in the Sky 1st Chapter and FANTASY LIFE i, and code builds and notes for DRAGON QUEST VII, CRISIS CORE and FANTASIAN. (#228, #231, #236, #575, #578, #579, #783, #800)
+- **Host:** Occlusion and flush options, and pausing a thread that waits inside the system. (#818, #1214)
+- **Graphics:** Integers read as floats on Qualcomm's driver, freed and overwritten textures in the GPU pool, compute storage images through uniform buffers, descriptors updated when an image is replaced mid-frame, copies clamped to their mip level, and occlusion counts from the first report. (#1536, #1737, #1738, #1794, #1873, #1874)
+- **Builds:** Shaders found in Unreal Engine 3 packages, Oodle LZNA and Bitknit streams, Visual Concepts 2K and RAGE archives and unencrypted PAK v9 caches, code areas that flush after their control section, and the first launch's shader parts from a stated depth mode. (#1411, #1412, #1537, #1759, #1801, #1877, #2094, #2096)
+- **Sound:** Audio paced to the frame rate cap with the same-core handoff on Android, and an audio clock that counts real time for a game that steps by measured time. (#1535, #1945)
+- **Host:** SDK 19's symbol lookup and the offline web page's answer. (#1739, #1872)
+- **Project:** Device evidence tiers for a game's pull request, and pr_ready checks the device runs a pull request links. (#2089, #2090)
+- **Speed:** Less CPU work per frame for every game on the Android replay: pending GPU writes and CPU-written textures found by address, uniform copies and GPU addresses remembered per thread, placed pools not scanned again, storage buffer writes tracked within their size, and 120 Hz for a frame limit the panel has no mode for. (#3005, #3185, #3233)
+- **Games:** DOOM Eternal on Android, Monster Hunter Rise at 30 fps by default, Xenoblade Chronicles: Definitive Edition's scenes and party above 30 fps, NBA 2K26's Offline MyCAREER and update 1.10, Castlevania: Belmont's Curse's frame limits and Fire Emblem Engage's water on Turnip. (#1373, #2724, #3206, #3221, #3222, #2743, #3219, #3239, #3186, #2917)
+- **Sound:** A held audio update clears its frame's signal (Xenoblade Chronicles 2's menus). (#3210)
+
+</details>
+
+Everyone who brought code, games and tools to Peanuts Native, with what they made, is in
+[CONTRIBUTORS.md](peanuts-docs/project/CONTRIBUTORS.md). The pull requests are named for the larger contributions. Thank you all.
+
+### License
+
+The project is licensed GPL-3.0-or-later. The APK is distributed under GPL-3.0 only, as a whole: its Rust library links the `pnk` crates,
+which are GPL-3.0-only. Bundled components keep their own licenses: see `app/NOTICE.md` and `third_party/README.md`.
