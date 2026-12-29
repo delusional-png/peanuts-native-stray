@@ -778,12 +778,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         } else if (Prefs.limited(id)) {   // a profile's default frame limit (fps_limit), which the host applies itself: only the player's own choice is passed (60 fps = none: the game's own interval)
             if (prof != null && prof.usesFpsModeTarget()) env.add("DM_FPS_TARGET=" + prof.fpsModeTarget(fpsModeAtStart));   // select the native engine mode on launch
             int maximum = Prefs.paceMax(id);
-            if (maximum > 60 || prof != null && prof.optInPresentRate()) {   // keep presentation and the guest's vsync event on the same high tick for live cap changes; opt-in present pacing up to 60 too (display-paced, as its profiles were measured: Star Ocean The Second Story R README)
+            if (maximum > 60 || prof != null && (prof.optInPresentRate() || FrameRateCaps.kitOptInPresent(prof))) {   // keep presentation and the guest's vsync event on the same high tick for live cap changes; opt-in present pacing up to 60 too (display-paced, as its profiles were measured: Star Ocean The Second Story R README)
                 int hz = capDisplayHz(maximum);
                 env.add("DM_PRESENT_HZ=" + hz); env.add("DM_VSYNC_HZ=" + hz);
                 // Keep the elapsed-time target while changing display cadence.
                 if (prof == null || !prof.elapsedFrameStep) env.add("DM_FPS_TARGET=0");
-                if (prof != null && (prof.optInPresentRate() || prof.elapsedFrameStep)) env.add("DM_PRESENT_INTERVAL=display");
+                if (prof != null && (prof.optInPresentRate() || FrameRateCaps.kitOptInPresent(prof) || prof.elapsedFrameStep)) env.add("DM_PRESENT_INTERVAL=display");
             }
             // and a game that starts at its default limit (FrameRateCaps.defaultLimit), which its profile's own limit (none for opt-in present pacing) is not
             if (Prefs.chosenFpsCap(this, id) || FrameRateCaps.ownedBefore(prof)) { int pace = Prefs.paceCap(this, id); env.add("DM_FPS_LIMIT=" + limitRate(pace)); }   // limitRate, at most the display's highest rate

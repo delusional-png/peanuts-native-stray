@@ -64,6 +64,18 @@ public final class StatsCapJvmTest {
         check(!FrameRateCaps.savedIn(xml, "fps_cap@0100F7E00C70E000", 0), "another value is not the pick");
         check(!FrameRateCaps.savedIn(xml, "fps_cap@01006F8002326000", 0), "another game's key is not the pick");
         check(!FrameRateCaps.savedIn(null, "fps_cap@010065301A2E0000", 0), "a file not read holds nothing");
+        // kit-added profile with no explicit FPS rules: unlocks experimental display-paced caps while keeping Game owned as default
+        Profile kitPlain = line("0100A4C023B34000", "Atelier Ryza 3 DX", "", "", "", "", "");
+        check(!FrameRateCaps.kitOptInPresent(kitPlain) && !FrameRateCaps.limited(kitPlain), "official APK profile with no FPS rules stays untouched");
+        kitPlain.kitAdded = true;
+        check(FrameRateCaps.kitOptInPresent(kitPlain) && FrameRateCaps.limited(kitPlain) && FrameRateCaps.ownedBefore(kitPlain), "kit-added profile with no FPS rules unlocks frame limit list");
+        check(FrameRateCaps.defaultLimit(kitPlain) == FrameRateCaps.GAME_OWNED, "kit-added profile with no FPS rules keeps Game owned as default");
+        check(FrameRateCaps.contains(FrameRateCaps.paceOffered(kitPlain, 60), 0) && FrameRateCaps.contains(FrameRateCaps.paceOffered(kitPlain, 60), 30) && FrameRateCaps.contains(FrameRateCaps.paceOffered(kitPlain, 60), 45), "kit-added profile offers 60/45/30 caps");
+        Profile kitTargeted = line("0100000000000005", "kit target 30", "", "", "", "", "");
+        kitTargeted.kitAdded = true;
+        kitTargeted.fpsTarget = 30;
+        check(!FrameRateCaps.kitOptInPresent(kitTargeted) && !FrameRateCaps.limited(kitTargeted), "kit-added profile with explicit fps_target keeps its own rule");
+
         System.out.println("ok");
     }
 }

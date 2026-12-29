@@ -34,17 +34,24 @@ final class FrameRateCaps {
 
     // which caps a game offers, from its profile alone (Prefs, GameSettings, SidePanel, the stats page and adb all ask here; fps cap audit 2026-11-24)
 
-    /** The frame limit list (the host's limiter, DM_FPS_LIMIT): paced games, a profile's fps_limit, and opt-in present pacing (fps_limit_present with no fps_limit) */
-    static boolean limited(Profile p) { return p != null && (p.decoupled || p.fpsLimit > 0 || p.optInPresentRate() || p.ownedByDefault); }   // fps_owned_default too, as a safety net (its Game owned default is a frame limit list choice; Hogwarts Legacy and Kirby are on the list through fps_limit_present and fps_limit)
+    /** A community/local .pnk kit added outside the APK with no explicit FPS rules: allow opt-in display-paced caps while keeping Game owned as the true default. */
+    static boolean kitOptInPresent(Profile p) {
+        return p != null && p.kitAdded && !p.decoupled && p.fpsLimit == 0 && !p.presentOnly && !p.ownedByDefault
+                && p.fpsTarget == 0 && p.fpsLocks.isEmpty() && p.fpsLocker.isEmpty() && p.fpsLockerPlan.isEmpty()
+                && p.fpsPlan120.isEmpty() && p.fpsModes.isEmpty();
+    }
+    /** The frame limit list (the host's limiter, DM_FPS_LIMIT): paced games, a profile's fps_limit, opt-in present pacing (fps_limit_present with no fps_limit), and kit-added profiles with no explicit FPS rules */
+    static boolean limited(Profile p) { return p != null && (p.decoupled || p.fpsLimit > 0 || p.optInPresentRate() || p.ownedByDefault || kitOptInPresent(p)); }   // fps_owned_default too, as a safety net (its Game owned default is a frame limit list choice; Hogwarts Legacy and Kirby are on the list through fps_limit_present and fps_limit)
     /** Which list a game was on before 0.1.8, when opt-in present pacing also needed fps_limit_max above 60: the list a saved cap with no list marker was written for (Prefs.migrateFpsCap) */
     static boolean legacyLimited(Profile p) { return p != null && (p.decoupled || p.fpsLimit > 0 || p.presentOnly && p.fpsLimit == 0 && p.fpsLimitMax > 60 && !p.decoupled); }
     /** A framework of whole steps a frame that Hold 60 fps keeps at one (fps_steps, or a frame step without an elapsed clock) */
     static boolean steps(Profile p) { return p != null && p.steps && !p.elapsedFrameStep && !p.fpsLocker.contains(",time_ratio_f32,") && !p.fpsLockerPlan.contains(",clock,-,1"); }
     /** The games that started Game owned until the player picked a rate before 0.1.8's release (opt-in present pacing, fps_owned_default): they start at defaultLimit
      *  now, and Game owned stays a choice (the owner's call for 0.1.8, 2026-11-24) */
-    static boolean ownedBefore(Profile p) { return p != null && (p.optInPresentRate() || p.ownedByDefault); }
-    /** Such a game's frame limit with no pick of the player's (a stored value): 60 fps (0) when its caps have it, else 30, else Game owned. 60 is on every display */
+    static boolean ownedBefore(Profile p) { return p != null && (p.optInPresentRate() || p.ownedByDefault || kitOptInPresent(p)); }
+    /** Such a game's frame limit with no pick of the player's (a stored value): Game owned for kit-added opt-in games, else 60 fps (0) when its caps have it, else 30, else Game owned. 60 is on every display */
     static int defaultLimit(Profile p) {
+        if (kitOptInPresent(p)) return GAME_OWNED;
         int[] caps = paceCaps(p);
         return contains(caps, 0) ? 0 : contains(caps, 30) ? 30 : GAME_OWNED;
     }

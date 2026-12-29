@@ -412,7 +412,7 @@ public final class Prefs {
     static boolean drsGame(String titleId) { Profile p = Profile.of(titleId); return p != null && p.drs; }
     /** A game whose DLSS runs on the host's GSR2 stand-in (game.tsv dlss_standin): its Upscaler row in Game settings and the in-game panel offers the stand-in's modes, with Motion clarity and Temporal sharpness (GameUpscaler, DlssTune) */
     /** Whether this game's frame limit only paces the presents (game.tsv fps_limit_present): the cap screens add PRESENT_ONLY_NOTE */
-    static boolean presentOnly(String titleId) { Profile p = Profile.of(titleId); return p != null && p.presentOnly && !p.hasFpsVariant(); }   // !hasFpsVariant: a variant fixes the speed (FPS_VARIANT_NOTE)
+    static boolean presentOnly(String titleId) { Profile p = Profile.of(titleId); return p != null && (p.presentOnly || FrameRateCaps.kitOptInPresent(p)) && !p.hasFpsVariant(); }   // !hasFpsVariant: a variant fixes the speed (FPS_VARIANT_NOTE)
     // Warn about game speed when only presentation is paced.
     static final String PRESENT_ONLY_NOTE = "Experimental for this game. Changing the frame rate may change game speed or cause bugs.";
     // a frame rate that starts another version of the game (Profile.fpsVariant: Animal Crossing: New Horizons' 60 fps, with tmouh's speed fix)
