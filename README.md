@@ -39,6 +39,7 @@ The goal of this fork is to let you bring up, test, and package **unsupported Sw
 | **Outlast: Bundle of Terror** | `01008D4007A1E000` | Update `1.0.1` (`v65536`) | **Playable** |
 | **Outlast 2** | `0100DE70085E8000` | `1.0.0` (`v0`) | **Playable** |
 | **Grounded** | `01006F301AE9C000` | Update `1.0.0` (`v11`) | **Playable** |
+| **Atelier Ryza 3: Alchemist of the End & the Secret Key DX** | `0100A4C023B34000` | Update `1.0.0` (`v65536`) | **Playable** |
 
 ---
 
