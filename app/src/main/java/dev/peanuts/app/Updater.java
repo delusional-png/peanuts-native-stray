@@ -104,7 +104,7 @@ final class Updater {
     static boolean available(Context c) { return !sources(c).isEmpty(); }
 
     static final String PEANUTS_REPO = "igawa6/peanuts-native";   // where the Peanuts app's releases are published
-    static final String PNK_PREVIEW_VERSION = "0.1.8";   // PNK Maker Preview track version
+    static final String PNK_PREVIEW_VERSION = "0.1.11";   // PNK Maker Preview track version
 
     private static boolean isPnkPreview(Context c) {
         return override(c).isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanutstest");
@@ -380,9 +380,11 @@ final class Updater {
         }
     }
 
-    private static dev.peanuts.update.Offer offer(UpdateCheck.Update u) {
+    private static dev.peanuts.update.Offer offer(UpdateCheck.Update u) { return offer(u, false); }
+
+    private static dev.peanuts.update.Offer offer(UpdateCheck.Update u, boolean preview) {
         UpdateCheck.Source s = u.release.source;
-        return new dev.peanuts.update.Offer(u.tag(), UpdateCheck.text(u.version), u.release.body, u.apk.name, u.apk.url, u.apk.size, u.sha256, s.name, s.page, u.release.prerelease, url -> UpdateCheck.allowedAsset(url, s));
+        return new dev.peanuts.update.Offer(u.tag(), UpdateCheck.text(u.version), u.release.body, u.apk.name, u.apk.url, u.apk.size, u.sha256, s.name, s.page, !preview && u.release.prerelease, url -> UpdateCheck.allowedAsset(url, s));
     }
 
     private static dev.peanuts.update.Updates.Source peanuts(Context c) {
@@ -403,14 +405,14 @@ final class Updater {
                 }
                 if (got.isEmpty() && preview) {
                     UpdateCheck.Update fallback = previewAtomFallback(cur);
-                    if (fallback != null) { from = fallback.release.source; ownBeta = true; return offer(fallback); }
+                    if (fallback != null) { from = fallback.release.source; ownBeta = false; return offer(fallback, true); }
                 }
                 if (got.isEmpty() && bad != null) throw bad;
                 if (got.isEmpty() && wrong != null) throw wrong;
-                ownBeta = preview || UpdateCheck.ownBeta(got, cur);
+                ownBeta = !preview && UpdateCheck.ownBeta(got, cur);
                 UpdateCheck.Update u = preview ? UpdateCheck.pickAllPreview(got, cur) : UpdateCheck.pickAll(got, cur, dev.peanuts.PeanutsPrefs.betaUpdates(app));
                 if (u != null) from = u.release.source;
-                return u == null ? null : offer(u);
+                return u == null ? null : offer(u, preview);
             }
 
             @Override public String notes() throws IOException {
