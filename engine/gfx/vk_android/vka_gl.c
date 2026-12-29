@@ -594,20 +594,20 @@ HOOK(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface s) {
         return ok;
     }
     pthread_once(&g_fn_once, fn_load);
-    FP_IN;
-    if (G.Finish) G.Finish();
-    FP_OUT;
+    { FP_IN; if (G.Finish) G.Finish(); FP_OUT; }
     int cur = g_win.cur, next = 1 - cur;
     if (g_win.ticket[next]) gpb_present_wait(g_win.ticket[next]);
     double period = g_win.swap_iv > 0 ? (double)g_win.swap_iv / 60.0 : 0.0;
     g_win.ticket[cur] = vka_present_inline(&g_win.nvn_tex[cur], period, NULL);
     g_win.cur = next;
-    FP_IN;
-    if (G.BindFramebuffer) {
-        if (g_draw_fbo == 0) G.BindFramebuffer(GL_DRAW_FRAMEBUFFER, g_win.fbo[next]);
-        if (g_read_fbo == 0) G.BindFramebuffer(GL_READ_FRAMEBUFFER, g_win.fbo[next]);
+    {
+        FP_IN;
+        if (G.BindFramebuffer) {
+            if (g_draw_fbo == 0) G.BindFramebuffer(GL_DRAW_FRAMEBUFFER, g_win.fbo[next]);
+            if (g_read_fbo == 0) G.BindFramebuffer(GL_READ_FRAMEBUFFER, g_win.fbo[next]);
+        }
+        FP_OUT;
     }
-    FP_OUT;
     static _Atomic int first_shown;
     if (!atomic_exchange(&first_shown, 1)) GLOG("first GL window frame presented (%ux%u)", g_win.w, g_win.h);
     return EGL_TRUE;
