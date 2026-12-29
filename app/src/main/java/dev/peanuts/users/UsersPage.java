@@ -491,7 +491,7 @@ public final class UsersPage {
         if (users.size() < 2) return "Asks when there are two or more users";
         if (UsersPrefs.whoMode(a) == WhoPlays.ASK) {
             int skipped = UsersPrefs.alwaysCount(a);
-            if (skipped > 0) return "Asks when the app opens and before games from shortcuts · " + skipped + (skipped == 1 ? " game skipped" : " games skipped");
+            if (skipped > 0) return "Asks when the app opens and before games from shortcuts (" + skipped + (skipped == 1 ? " game skipped)" : " games skipped)");
             return "Asks when the app opens and before games from shortcuts";
         }
         UsersPort.User d = find(UsersPort.defaultUid(a));
