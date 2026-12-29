@@ -91,24 +91,12 @@ class PreflightCheckTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # Without UE3 LZ4 overlay: Gate 2 flags missing ue3_lz4 tool overlay (and NOT engine caps since repo has them!)
+            # Built-in packer now includes UE3 LZ4 (ssr_ue3.py) + UE3 engine caps: Gate 2 passes READY without an overlay!
             old_ov = os.environ.pop("PNK_TOOL_FALLBACK_PATH", None)
             try:
-                res_no_ov = pf.run_preflight(dump, prof, None, "01008D4007A1E000", repair=False)
-                self.assertEqual(res_no_ov["status"], "MISSING_TOOLS")
-                missing_items = {m["item"] for m in res_no_ov["gate2"]["missing"]}
-                self.assertIn("ue3_lz4", missing_items)
-                self.assertNotIn("nvn_defer_pool_bind", missing_items)
-                self.assertNotIn("vk_tbuf_copy_bt_wrap", missing_items)
-
-                # With simulated UE3 LZ4 overlay: Gate 2 passes READY!
-                ov = d / "overlay"
-                (ov / "packer").mkdir(parents=True)
-                (ov / "packer/shader_split.py").write_text("# UE3LZ4 support\n", encoding="utf-8")
-                os.environ["PNK_TOOL_FALLBACK_PATH"] = str(ov)
-                res_with_ov = pf.run_preflight(dump, prof, None, "01008D4007A1E000", repair=False)
-                self.assertEqual(res_with_ov["status"], "READY", pf.format_report(res_with_ov))
-                self.assertEqual(res_with_ov["gate2"]["missing"], [])
+                res_builtin = pf.run_preflight(dump, prof, None, "01008D4007A1E000", repair=False)
+                self.assertEqual(res_builtin["status"], "READY", pf.format_report(res_builtin))
+                self.assertEqual(res_builtin["gate2"]["missing"], [])
             finally:
                 if old_ov is not None:
                     os.environ["PNK_TOOL_FALLBACK_PATH"] = old_ov
