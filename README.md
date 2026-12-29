@@ -2,17 +2,47 @@
   <img src="app/images/logo.svg" alt="Peanuts Native" width="128">
 </p>
 
-<h1 align="center">Peanuts Native</h1>
+<h1 align="center">Peanuts Native — PNK Maker (Experimental Fork)</h1>
 
 <p align="center">
-  Nintendo Switch games running natively on Android dual-screen handhelds, with a live companion on the second screen.
+  Experimental Android fork of <a href="https://github.com/igawa6/peanuts-native">Peanuts Native</a> (<code>0.2.3-dev</code>) adding on-device <code>.pnk</code> build-kit creation, per-game isolated Tool Overlays, Two-Gate Preflight, and experimental game runtime fixes.
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/release-0.2.3-brightgreen">
+  <img alt="status" src="https://img.shields.io/badge/status-experimental%20preview-orange">
+  <img alt="base" src="https://img.shields.io/badge/base-Peanuts%20Native%200.2.3--dev-brightgreen">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%2013%2B-green">
 </p>
+
+> [!WARNING]
+> **Experimental Preview Fork:** This is an unofficial, experimental fork of [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native) actively developed on the [`feat/inapp-pnk-maker`](https://github.com/delusional-png/peanuts-native-stray/tree/feat/inapp-pnk-maker) branch. Expect rough edges, breaking changes, and preview-only features. Pre-release APKs are published on the [Releases page](https://github.com/delusional-png/peanuts-native-stray/releases). For the official stable releases, see [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native/releases). Not affiliated with Nintendo.
+
+## Experimental Vision & Fork Changes
+
+The goal of this fork is to let you bring up, test, and package **unsupported Switch 1 games directly on Android**—without waiting for a repo-wide APK rebuild for every new shader format or game profile—while keeping each game's experimental build tools strictly isolated from everything else.
+
+### On-Device `.pnk` Maker & Isolated Tooling
+- **1-Tap "Create .pnk & start"**: Generate and import a draft `.pnk` kit for an unsupported game directly inside the app, with automatic ExeFS module detection (excluding `rtld`, keeping `sdk` last) and automatic invalidation of stale `rtld` packs.
+- **`.nup`-Safe "Export completed .pnk"**: After a game finishes building and extracting shaders, export a shareable completed `.pnk` kit (including `shader_map.tsv` and companion shader tables)—even if the original base dump was already converted to `.nup`, by reading build IDs and modules from `pack.tsv`, `game.tsv`, and the installed kit store.
+- **Per-Game Isolated Tool Overlays (`.zip`)**: Load custom shader extractors or format fixes via `PNK_TOOL_FALLBACK_PATH` strictly for the specific Title IDs you enable them on, without affecting any other game or recompiling the APK.
+- **Two-Gate All-At-Once Preflight (`packer/preflight_check.py`)**: Checks and auto-repairs `.pnk` / `game.tsv` / ExeFS / `pack.tsv` gaps and fingerprints RomFS/ExeFS containers & codecs against live readers before starting a long build, paired with 6-category auto-classified build and boot diagnostics.
+
+### Experimental Engine & Shader Fixes Included
+- **Unreal Engine 3 (Outlast 1 & Outlast 2)**:
+  - UE3 LZ4-compressed NVN shader extraction (including 512 KB / 1 MB compressed chunks, headerless `0x0c 0x05` compute shaders, and `#UE3LZ4@` direct-scan support).
+  - Deferred NVN `SetTexturePool` / `SetSamplerPool` when pools are bound before command memory is added.
+  - Vulkan 1D → 2D row-wrapped buffer-texture copies in `copy_bt` for large buffer textures.
+  - `movie::SetAllocator` host OOM fallback and `nv::SetGraphicsAllocator` SDK forwarding so movie-heavy titles don't exhaust fixed movie or bootstrap heaps.
+- **Unreal Engine 4 (Grounded `01006F301AE9C000`)**:
+  - Offline retail `lp1` FQDN substitution for `nn::nsd::Resolve` and `nn::nsd::ResolveEx`.
+  - Offline virtual `AF_INET` UDP socket creation before LDN init plus `127.0.0.1` loopback bind support.
+  - Raised bindless storage-image descriptor table cap from 65,536 to 1,048,576 (still bounded by device Vulkan limits).
+  - Per-game runtime defaults for Grounded (`DM_MEM_FILEBACK=0`, `DM_VK_PLACE_SHADER_POOLS=1`, `DM_VK_GIVEBACK_ASYNC=1`, `DM_VK_DEFER_FREE=1`, `DM_VK_NO_OCCLUSION=1`), overridable in Game Settings / Extra environment.
+
+---
+
+## Upstream Peanuts Native Documentation
 
 <div align="center">
   <a href="https://discord.gg/r6vBWKAqCK"><img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>&nbsp;<a href="https://ko-fi.com/igawa6"><img src="https://img.shields.io/badge/Support_me_on_Ko--fi-F16061?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
