@@ -1,0 +1,33 @@
+name: Simulation Pre-Checks
+
+on:
+  push:
+    branches:
+      - feat/inapp-pnk-maker
+  pull_request:
+    branches:
+      - feat/inapp-pnk-maker
+  workflow_dispatch:
+
+concurrency:
+  group: simulate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulate:
+    name: Pipeline & Symbol Simulation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install Python deps
+        run: python3 -m pip install -q fonttools lz4 capstone
+
+      - name: Run full simulation suite
+        run: python3 scripts/simulate_all.py --full
