@@ -118,6 +118,8 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_sampfilter
 # bounded draw ranges
 	$(B)/t_android_draw_range
+# GPU clock-floor target period selection (vka_floor_period.h)
+	$(B)/t_android_floor_period
 # the stages a BindProgram record replaces (a program with no vertex shader leaves the vertex stage bound)
 	$(B)/t_android_bindprog
 # the viewport range of SetViewports and SetViewportSwizzles records
@@ -735,6 +737,10 @@ $(B)/t_android_sampfilter: t_android_sampfilter.c $(VKA)/vka_sampfilter.h ../../
 # bounded draw ranges
 run: $(B)/t_android_draw_range
 $(B)/t_android_draw_range: t_android_draw_range.c $(VKA)/vka_draw_range.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ $<
+# GPU clock-floor target period selection (vka_floor_period.h)
+run: $(B)/t_android_floor_period
+$(B)/t_android_floor_period: t_android_floor_period.c $(VKA)/vka_floor_period.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ $<
 # the stages a BindProgram record replaces at replay (vka_bindprog.h; vka_dstate.c vka_state_op)
 run: $(B)/t_android_bindprog

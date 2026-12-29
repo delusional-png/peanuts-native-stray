@@ -123,9 +123,17 @@ void vka_perf_frame(double period_s) {
         // had set the GPU floor's period for the rest of the session, so DM_VK_GPU_FLOOR_AUTO aimed at 8.3 ms in a game presenting every 16.7 ms (Super Mario Bros.
         // Wonder on the Thor, 2026-11-30); a game that steps between intervals holds each for far longer than 60 presents
         static int64_t cand; static int run;
-        extern _Atomic int64_t vka_period_min_ns; int64_t p = (int64_t)(period_s * 1e9), m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
+        extern _Atomic int64_t vka_period_min_ns, vka_period_cur_ns;
+        extern _Atomic uint32_t vka_period_cur_run;
+        int64_t p = (int64_t)(period_s * 1e9), m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
         if (cand && p >= cand - cand / 50 && p <= cand + cand / 50) run++; else { cand = p; run = 1; }
-        if (run >= 60 && (!m || cand < m)) atomic_store_explicit(&vka_period_min_ns, cand, memory_order_relaxed);
+        if (run >= 60) {
+            if (!m || cand < m) atomic_store_explicit(&vka_period_min_ns, cand, memory_order_relaxed);
+            atomic_store_explicit(&vka_period_cur_ns, cand, memory_order_relaxed);
+            atomic_store_explicit(&vka_period_cur_run, (uint32_t)run, memory_order_relaxed);
+        } else {
+            atomic_store_explicit(&vka_period_cur_run, 0, memory_order_relaxed);
+        }
     }
     if (!avail()) return;
     vka_perf_thread(0);
