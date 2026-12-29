@@ -104,12 +104,18 @@ final class Updater {
     static boolean available(Context c) { return !sources(c).isEmpty(); }
 
     static final String PEANUTS_REPO = "igawa6/peanuts-native";   // where the Peanuts app's releases are published
+    static final String PNK_PREVIEW_VERSION = "0.1.8";   // PNK Maker Preview track version
+
+    private static boolean isPnkPreview(Context c) {
+        return override(c).isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanutstest");
+    }
 
     /** The sources this app asks, in order: UpdateCheck.SOURCES in the release app, those update.txt names in a test app (none without it) */
     static List<UpdateCheck.Source> sources(Context c) {
         java.util.Map<String, String> o = override(c);
         List<UpdateCheck.Source> l = new ArrayList<>();
         if (o.isEmpty() && !BuildConfig.NX_PEANUTS_ID.isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanuts")) { l.add(UpdateCheck.github(PEANUTS_REPO)); return l; }   // official APKs update the standard package; side-by-side builds need update.txt
+        if (o.isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanutstest")) { l.add(UpdateCheck.github(UpdateCheck.PNK_PREVIEW_REPO)); return l; }
         if (o.containsKey("repo")) l.add(UpdateCheck.github(o.get("repo")));
         if (o.containsKey("forgejo")) l.add(UpdateCheck.forgejo(o.get("forgejo")));
         if (o.containsKey("dir")) l.add(UpdateCheck.github("test/test"));   // a release in a folder (dev.peanuts.update.TestRelease)
@@ -123,7 +129,7 @@ final class Updater {
     }
 
     /** The version this app compares against: its versionName (a test app's update.txt version= instead) */
-    static String version(Context c) { return override(c).getOrDefault("version", BuildConfig.VERSION_NAME); }
+    static String version(Context c) { return override(c).getOrDefault("version", isPnkPreview(c) ? PNK_PREVIEW_VERSION : BuildConfig.VERSION_NAME); }
 
     // ---- The check ----
 
@@ -347,6 +353,33 @@ final class Updater {
     // what dev.peanuts.update.Updates asks of this class: the newest release of the sources (the check above, its failure as it is) and the pictures of its notes
     private static boolean checks(Context c) { return available(c) && UpdateCheck.appVersion(version(c)) != null; }
 
+    private static UpdateCheck.Update previewAtomFallback(int[] cur) {
+        if (cur == null) return null;
+        UpdateCheck.Source src = UpdateCheck.github(UpdateCheck.PNK_PREVIEW_REPO);
+        try {
+            String atomUrl = "https://" + UpdateCheck.GITHUB_HOST + "/" + UpdateCheck.PNK_PREVIEW_REPO + "/releases.atom";
+            HttpsURLConnection c = open(UpdateCheck.busted(atomUrl, Long.toString(System.currentTimeMillis())), "application/atom+xml", src.name, API_CONNECT_MS, API_READ_MS, true);
+            String xml;
+            try (InputStream in = c.getInputStream()) { xml = new String(Streams.readUpTo(in, MAX_LIST), StandardCharsets.UTF_8); }
+            finally { c.disconnect(); }
+            String tag = UpdateCheck.newestPreviewTagFromAtom(xml, cur);
+            if (tag == null) return null;
+            String expUrl = "https://" + UpdateCheck.GITHUB_HOST + "/" + UpdateCheck.PNK_PREVIEW_REPO + "/releases/expanded_assets/" + tag;
+            HttpsURLConnection c2 = open(expUrl, "text/html", src.name, API_CONNECT_MS, API_READ_MS, true);
+            String html;
+            try (InputStream in = c2.getInputStream()) { html = new String(Streams.readUpTo(in, MAX_LIST), StandardCharsets.UTF_8); }
+            finally { c2.disconnect(); }
+            UpdateCheck.Asset a = UpdateCheck.parseExpandedAssetsApk(html, src);
+            int[] ver = UpdateCheck.previewTagVersion(tag);
+            if (a == null || ver == null) return null;
+            UpdateCheck.Release r = new UpdateCheck.Release(tag, false, true, "New PNK Maker Preview release " + tag, java.util.Collections.singletonList(a), src);
+            return new UpdateCheck.Update(r, ver, a, null);
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "preview atom fallback failed: " + e);
+            return null;
+        }
+    }
+
     private static dev.peanuts.update.Offer offer(UpdateCheck.Update u) {
         UpdateCheck.Source s = u.release.source;
         return new dev.peanuts.update.Offer(u.tag(), UpdateCheck.text(u.version), u.release.body, u.apk.name, u.apk.url, u.apk.size, u.sha256, s.name, s.page, u.release.prerelease, url -> UpdateCheck.allowedAsset(url, s));
@@ -361,27 +394,33 @@ final class Updater {
             @Override public boolean beta() { return ownBeta; }
 
             @Override public dev.peanuts.update.Offer newest() throws IOException {
+                boolean preview = isPnkPreview(app);
+                int[] cur = UpdateCheck.appVersion(version(app));
                 List<List<UpdateCheck.Release>> got = new ArrayList<>();
                 IOException bad = null; RuntimeException wrong = null;
                 for (UpdateCheck.Source s : sources(app)) {
                     try { String test = dev.peanuts.update.TestRelease.list(override(app)); got.add(test != null ? UpdateCheck.parse(test, s) : releases(s)); } catch (IOException e) { bad = e; } catch (RuntimeException e) { wrong = e; }
                 }
+                if (got.isEmpty() && preview) {
+                    UpdateCheck.Update fallback = previewAtomFallback(cur);
+                    if (fallback != null) { from = fallback.release.source; ownBeta = true; return offer(fallback); }
+                }
                 if (got.isEmpty() && bad != null) throw bad;
                 if (got.isEmpty() && wrong != null) throw wrong;
-                int[] cur = UpdateCheck.appVersion(version(app));
-                ownBeta = UpdateCheck.ownBeta(got, cur);
-                UpdateCheck.Update u = UpdateCheck.pickAll(got, cur, dev.peanuts.PeanutsPrefs.betaUpdates(app));
+                ownBeta = preview || UpdateCheck.ownBeta(got, cur);
+                UpdateCheck.Update u = preview ? UpdateCheck.pickAllPreview(got, cur) : UpdateCheck.pickAll(got, cur, dev.peanuts.PeanutsPrefs.betaUpdates(app));
                 if (u != null) from = u.release.source;
                 return u == null ? null : offer(u);
             }
 
             @Override public String notes() throws IOException {
-                int[] own = UpdateCheck.appVersion(dev.peanuts.app.BuildConfig.VERSION_NAME);
+                boolean preview = isPnkPreview(app);
+                int[] own = UpdateCheck.appVersion(preview ? PNK_PREVIEW_VERSION : dev.peanuts.app.BuildConfig.VERSION_NAME);
                 if (own == null) return null;
                 for (UpdateCheck.Source s : sources(app)) {
                     String test = dev.peanuts.update.TestRelease.list(override(app));
                     for (UpdateCheck.Release r : test != null ? UpdateCheck.parse(test, s) : releases(s)) {
-                        int[] v = UpdateCheck.tagVersion(r.tag);
+                        int[] v = preview ? UpdateCheck.previewTagVersion(r.tag) : UpdateCheck.tagVersion(r.tag);
                         if (v == null || r.draft || UpdateCheck.compare(v, own) != 0) continue;
                         from = s;
                         return r.body;

@@ -37,6 +37,15 @@ static int meta_library(const char *dir, char *out, size_t cap) {
     memcpy(out, q + 1, (size_t)(e - q - 1)); out[e - q - 1] = 0;
     return !strchr(out, '/');
 }
+static int meta_bool(const char *dir, const char *key) {
+    char p[1024]; snprintf(p, sizeof p, "%s/meta.json", dir);
+    FILE *f = fopen(p, "rb"); if (!f) return 0;
+    char buf[8192]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+    char *k = strstr(buf, key); if (!k) return 0;
+    char *c = strchr(k + strlen(key), ':'); if (!c) return 0;
+    c++; while (*c && isspace((unsigned char)*c)) c++;
+    return !strncmp(c, "true", 4);
+}
 
 static void set_tag(const char *s) {
     size_t n = 0;
@@ -81,7 +90,11 @@ static void ubwc_hint(void) {
     setenv("FD_DEV_FEATURES", v >= 700 ? "enable_tp_ubwc_flag_hint=1" : "enable_tp_ubwc_flag_hint=0", 0);
     snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip on an Adreno 740 (%s), system driver V@%04d: FD_DEV_FEATURES=%s (DM_VK_TU_UBWC_HINT)", m, v, getenv("FD_DEV_FEATURES"));
 }
-void vka_driver_notes(void) { if (g_ubwc_note[0]) { VLOG("%s", g_ubwc_note); g_ubwc_note[0] = 0; } }   // at device creation, once the log is open
+static char g_wfi_note[128];
+void vka_driver_notes(void) {
+    if (g_ubwc_note[0]) { VLOG("%s", g_ubwc_note); g_ubwc_note[0] = 0; }
+    if (g_wfi_note[0]) { VLOG("%s", g_wfi_note); g_wfi_note[0] = 0; }
+}   // at device creation, once the log is open
 
 static void *driver_open(void) {
     const char *drv = getenv("DM_VK_DRIVER");
@@ -107,6 +120,10 @@ static void *driver_open(void) {
         snprintf(hook, sizeof hook, "%.*s/", (int)(sl - di.dli_fname), di.dli_fname);
     }
     if (!strncmp(name, "vulkan.ad0", 10)) ubwc_hint();   // Turnip (Mesa's Adreno driver): before the driver reads FD_DEV_FEATURES at its first device
+    if ((!strncmp(name, "vulkan.ad0", 10) || strstr(name, "freedreno")) && !getenv("TU_OQ_WFI") && meta_bool(dir, "\"supportsQueryWaitSkip\"")) {
+        setenv("TU_OQ_WFI", "2", 0);
+        snprintf(g_wfi_note, sizeof g_wfi_note, "Turnip: TU_OQ_WFI=2 (supportsQueryWaitSkip)");
+    }
     void *at = dlopen("libnxadreno.so", RTLD_NOW | RTLD_LOCAL);
     open_libvulkan_fn open_vk = at ? (open_libvulkan_fn)dlsym(at, "adrenotools_open_libvulkan") : NULL;
     if (!open_vk) { VRED("DM_VK_DRIVER: libnxadreno.so not loaded (%s): the system driver is used", dlerror()); return NULL; }

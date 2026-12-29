@@ -366,6 +366,27 @@ public final class UpdateCheckJvmTest {
 
         eq("117.7 MB", UpdateCheck.mb(123456789), "size text");
 
+        // PNK Maker Preview track + Atom fallback
+        eq("0.1.8", v(UpdateCheck.previewTagVersion("pnk-maker-preview-v0.1.8")), "preview tag");
+        eq(null, v(UpdateCheck.previewTagVersion("v0.2.3")), "official tag ignored by preview");
+        UpdateCheck.Source pnkSrc = UpdateCheck.github(UpdateCheck.PNK_PREVIEW_REPO);
+        eq(true, UpdateCheck.allowedAsset("https://release-assets.githubusercontent.com/x/app.apk", pnkSrc), "release-assets host allowed");
+        UpdateCheck.Asset pnkApk = new UpdateCheck.Asset("Peanuts-PNK-Maker-Preview-v0.1.9.apk",
+                "https://github.com/delusional-png/peanuts-native-stray/releases/download/pnk-maker-preview-v0.1.9/Peanuts-PNK-Maker-Preview-v0.1.9.apk", 42000000L, null);
+        UpdateCheck.Update pu = UpdateCheck.pickPreview(Arrays.asList(
+                new UpdateCheck.Release("v0.2.3", false, false, "official", Collections.singletonList(pnkApk), pnkSrc),
+                new UpdateCheck.Release("pnk-maker-preview-v0.1.8", false, true, "same", Collections.singletonList(pnkApk), pnkSrc),
+                new UpdateCheck.Release("pnk-maker-preview-v0.1.9", false, true, "newer", Collections.singletonList(pnkApk), pnkSrc),
+                new UpdateCheck.Release("pnk-maker-preview-v0.2.0", true, true, "draft", Collections.singletonList(pnkApk), pnkSrc)
+        ), UpdateCheck.appVersion("0.1.8"));
+        eq("pnk-maker-preview-v0.1.9", pu == null ? null : pu.tag(), "preview picks newest non-draft preview");
+        String atom = "<feed><entry><link href=\"https://github.com/delusional-png/peanuts-native-stray/releases/tag/pnk-maker-preview-v0.1.9\"/></entry>"
+                + "<entry><link href=\"https://github.com/delusional-png/peanuts-native-stray/releases/tag/pnk-maker-preview-v0.1.7\"/></entry></feed>";
+        eq("pnk-maker-preview-v0.1.9", UpdateCheck.newestPreviewTagFromAtom(atom, UpdateCheck.appVersion("0.1.8")), "atom fallback tag");
+        String expHtml = "<a href=\"/delusional-png/peanuts-native-stray/releases/download/pnk-maker-preview-v0.1.9/Peanuts-PNK-Maker-Preview-v0.1.9.apk\">apk</a>";
+        UpdateCheck.Asset expApk = UpdateCheck.parseExpandedAssetsApk(expHtml, pnkSrc);
+        eq("Peanuts-PNK-Maker-Preview-v0.1.9.apk", expApk == null ? null : expApk.name, "expanded assets apk");
+
         System.out.println("ok " + n);
     }
 }

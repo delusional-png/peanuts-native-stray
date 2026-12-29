@@ -42,7 +42,7 @@ final class UpdateCheck {
     /** GitHub's releases of owner/name: assets on github.com, which redirects to its object storage */
     static Source github(String repo) {
         return new Source("GitHub", "https://api." + GITHUB_HOST + "/repos/" + repo + "/releases?per_page=10", "application/vnd.github+json",
-                "https://" + GITHUB_HOST + "/" + repo + "/releases", GITHUB_HOST, "objects.githubusercontent.com");
+                "https://" + GITHUB_HOST + "/" + repo + "/releases", GITHUB_HOST, "objects.githubusercontent.com", "release-assets.githubusercontent.com");
     }
 
     /** The Forgejo mirror's releases of owner/name (Gitea's API) */
@@ -52,6 +52,8 @@ final class UpdateCheck {
     }
 
     static final String REPO = "igawa6/peanuts-native";
+    static final String PNK_PREVIEW_REPO = "delusional-png/peanuts-native-stray";
+    static final String PNK_PREVIEW_TAG_PREFIX = "pnk-maker-preview-";
 
     /** The release source of the app: GitHub's releases of REPO (the Forgejo form above is for an update.txt in a test app) */
     static final List<Source> SOURCES = Arrays.asList(github(REPO));
@@ -251,6 +253,73 @@ final class UpdateCheck {
             if (v != null && compare(v, current) == 0) return r.prerelease;
         }
         return false;
+    }
+
+    /** Version of a PNK Maker Preview tag ("pnk-maker-preview-v0.1.8"), else null */
+    static int[] previewTagVersion(String tag) {
+        if (tag == null) return null;
+        String t = tag.trim();
+        if (!t.toLowerCase(Locale.ROOT).startsWith(PNK_PREVIEW_TAG_PREFIX)) return null;
+        return tagVersion(t.substring(PNK_PREVIEW_TAG_PREFIX.length()));
+    }
+
+    /** Newest PNK Maker Preview release above current (pre-releases included, drafts skipped) */
+    static Update pickPreview(List<Release> releases, int[] current) {
+        if (releases == null || current == null) return null;
+        Update best = null;
+        for (Release r : releases) {
+            if (r == null || r.draft) continue;
+            int[] v = previewTagVersion(r.tag);
+            if (v == null || compare(v, current) <= 0) continue;
+            if (best != null && compare(v, best.version) <= 0) continue;
+            Asset a = apk(r);
+            if (a == null) continue;
+            best = new Update(r, v, a, sha256(a.digest));
+        }
+        return best;
+    }
+
+    static Update pickAllPreview(List<List<Release>> perSource, int[] current) {
+        if (perSource == null) return null;
+        List<Release> all = new ArrayList<>();
+        for (List<Release> l : perSource) if (l != null) all.addAll(l);
+        return pickPreview(all, current);
+    }
+
+    private static final Pattern ATOM_TAG = Pattern.compile("/releases/tag/([^\"'<\\s]+)");
+    private static final Pattern EXPANDED_APK = Pattern.compile("href=[\"'](/[^\"']+/releases/download/[^\"']+\\.apk)[\"']", Pattern.CASE_INSENSITIVE);
+
+    /** Fallback when GitHub API rate-limits: find the newest matching tag in releases.atom */
+    static String newestPreviewTagFromAtom(String atomXml, int[] current) {
+        if (atomXml == null || current == null) return null;
+        Matcher m = ATOM_TAG.matcher(atomXml);
+        String bestTag = null;
+        int[] bestVer = null;
+        while (m.find()) {
+            String tag = m.group(1);
+            int[] v = previewTagVersion(tag);
+            if (v == null || compare(v, current) <= 0) continue;
+            if (bestVer == null || compare(v, bestVer) > 0) {
+                bestVer = v;
+                bestTag = tag;
+            }
+        }
+        return bestTag;
+    }
+
+    /** Extract the first .apk download path from GitHub's expanded_assets HTML */
+    static Asset parseExpandedAssetsApk(String html, Source s) {
+        if (html == null || s == null) return null;
+        Matcher m = EXPANDED_APK.matcher(html);
+        while (m.find()) {
+            String path = m.group(1);
+            String url = "https://" + GITHUB_HOST + path;
+            if (!allowedAsset(url, s)) continue;
+            int sl = path.lastIndexOf('/');
+            String name = sl >= 0 ? path.substring(sl + 1) : path;
+            return new Asset(name, url, 0L, null);
+        }
+        return null;
     }
 
     /** "12.3 MB" */
