@@ -22,6 +22,9 @@
 
 > **Community & Bug Reports:** Join the **[PNK Maker & ShellKit Discord](https://discord.gg/pd3ETevFWq)** for fork game compatibility reports, bug reports, and clean `.pnk` profiles *(strictly no ROMs, game dumps, or keys; official upstream Peanuts Native Discord is linked further below)*.
 
+> **Prefer to stay on the official Peanuts Native APK?**
+> If you only want to keep using the **official Peanuts Native** release with your existing APK and games, check out **[ShellKit](https://github.com/delusional-png/shellkit)** for standalone `.pnk` profile and shader extraction. Keep in mind that ShellKit alone can't fix games that need upstream engine or shader-tool changes—when a game needs those runtime fixes or deeper bug diagnosis to actually become playable, use this fork (`peanuts-native-stray`) so those changes can be added and tested directly.
+
 ## Experimental Vision & Fork Changes
 
 The goal of this fork is to let you bring up, test, and package **unsupported Switch 1 games directly on Android**—without waiting for a repo-wide APK rebuild for every new shader format or game profile—while keeping each game's experimental build tools strictly isolated from everything else.
