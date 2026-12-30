@@ -294,6 +294,9 @@ public final class PnkMakerUi {
                 List<String> detectedMods = ids.containsKey("main")
                         ? PnkDraftBuilder.readBuiltModules(metaDirs)
                         : Collections.emptyList();
+                long exefsMemBytes = ids.containsKey("main")
+                        ? Math.max(0L, PnkDraftBuilder.readBuiltMemUsedBytes(metaDirs) - 0x800000L)
+                        : 0L;
                 if (!ids.containsKey("main")) {
                     File inspectRoot = dumpDir;
                     if (inspectRoot == null) {
@@ -325,6 +328,7 @@ public final class PnkMakerUi {
                     }
                     ids = PnkDraftBuilder.readBuildIds(inspectRoot);
                     detectedMods = PnkDraftBuilder.readModules(inspectRoot);
+                    exefsMemBytes = PnkDraftBuilder.readExefsTotalMemoryBytes(inspectRoot);
                 }
                 String mainId = ids.get("main");
                 if (mainId == null || mainId.isEmpty()) {
@@ -335,7 +339,7 @@ public final class PnkMakerUi {
                         title.titleId, displayName, "0.1.0",
                         String.valueOf(Math.max(0L, title.version())), "1.0.0",
                         mainId, ids.getOrDefault("sdk", ""),
-                        "unknown", "", toolsVer, Collections.emptyList(), 3, detectedMods);
+                        "unknown", "", toolsVer, Collections.emptyList(), 3, detectedMods, exefsMemBytes);
                 outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), shaderMap, shaderMapFile.getParentFile(), PnkNative::pnkFromFolder);
                 appendLog(app, "export completed .pnk built title=" + title.titleId + " bytes=" + outPnk.length());
             } catch (PnkDraftBuilder.DraftException | IOException | RuntimeException e) {
@@ -620,10 +624,12 @@ public final class PnkMakerUi {
 
                 Map<String, String> ids = PnkDraftBuilder.readBuildIds(inspectRoot);
                 List<String> detectedMods = PnkDraftBuilder.readModules(inspectRoot);
+                long exefsMemBytes = PnkDraftBuilder.readExefsTotalMemoryBytes(inspectRoot);
                 mainId = ids.get("main");
                 String sdkId = ids.getOrDefault("sdk", "");
                 modSummary = String.join(" ", detectedMods.isEmpty() ? PnkDraftBuilder.sanitizeModules(null) : detectedMods);
                 appendLog(app, "readBuildIds title=" + title.titleId + " modules=[" + modSummary + "]"
+                        + " exefsMem=0x" + Long.toHexString(exefsMemBytes)
                         + " main=" + (mainId == null ? "missing" : mainId)
                         + (sdkId.isEmpty() ? "" : " sdk=" + sdkId));
                 if (mainId == null || mainId.isEmpty()) {
@@ -644,7 +650,8 @@ public final class PnkMakerUi {
                         toolsVer,
                         Collections.emptyList(),
                         3,
-                        detectedMods);
+                        detectedMods,
+                        exefsMemBytes);
                 outPnk = PnkDraftBuilder.buildPnk(spec, draftWorkDir(app), null, PnkNative::pnkFromFolder);
                 appendLog(app, "pnk kit built title=" + title.titleId + " main=" + mainId
                         + " bytes=" + outPnk.length() + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");

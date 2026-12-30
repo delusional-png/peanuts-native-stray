@@ -28,6 +28,47 @@ public final class PnkDraftBuilder {
 
     private PnkDraftBuilder() {}
 
+    public static final long DEFAULT_MEM_USED_BYTES = 0x4C00000L; // 76 MiB floor for draft kits
+    private static final long MAX_MEM_USED_BYTES = 0x20000000L;   // 512 MiB sanity cap
+    private static final long MEM_USED_ALIGN_BYTES = 0x200000L;   // 2 MiB Switch heap granularity
+    private static final long MEM_USED_CUSHION_BYTES = 0x800000L; // 8 MiB headroom for rewriter patch areas + stacks
+
+    public static long resolveMemUsedBytes(long exefsTotalMemoryBytes) {
+        if (exefsTotalMemoryBytes <= 0L) return DEFAULT_MEM_USED_BYTES;
+        long aligned = ((exefsTotalMemoryBytes + MEM_USED_ALIGN_BYTES - 1L) & -MEM_USED_ALIGN_BYTES)
+                + MEM_USED_CUSHION_BYTES;
+        if (aligned < DEFAULT_MEM_USED_BYTES) return DEFAULT_MEM_USED_BYTES;
+        return Math.min(aligned, MAX_MEM_USED_BYTES);
+    }
+
+    /** Reads an existing `mem_used` value from built `game.tsv` / `pack.tsv`, or 0 if absent. */
+    public static long readBuiltMemUsedBytes(File... dirs) throws IOException {
+        if (dirs == null) return 0L;
+        for (File dir : dirs) {
+            if (dir == null || !dir.isDirectory()) continue;
+            for (String rel : new String[] {
+                    "ondevice/profile/game.tsv",
+                    "profile/game.tsv",
+                    "game.tsv",
+                    "pack.tsv"}) {
+                File tsv = new File(dir, rel);
+                if (!tsv.isFile()) continue;
+                for (String line : Files.readAllLines(tsv.toPath(), StandardCharsets.UTF_8)) {
+                    String t = line.trim();
+                    if (t.isEmpty() || t.startsWith("#")) continue;
+                    String[] cols = t.split("\t");
+                    if (cols.length >= 2 && "mem_used".equals(cols[0])) {
+                        try {
+                            long v = Long.decode(cols[1].trim());
+                            if (v > 0L) return Math.min(v, MAX_MEM_USED_BYTES);
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+            }
+        }
+        return 0L;
+    }
+
     public static final class Spec {
         public final String titleId;
         public final String name;
@@ -42,6 +83,7 @@ public final class PnkDraftBuilder {
         public final List<String> requiredFeatures;
         public final int baseline;
         public final List<String> modules;
+        public final long memUsedBytes;
 
         public Spec(
                 String titleId,
@@ -56,7 +98,7 @@ public final class PnkDraftBuilder {
                 List<String> requiredFeatures,
                 int baseline) {
             this(titleId, name, version, buildTag, displayVersion, mainBuildId, sdkBuildId,
-                    engineHint, romfsMarker, "built-in", requiredFeatures, baseline, null);
+                    engineHint, romfsMarker, "built-in", requiredFeatures, baseline, null, 0L);
         }
 
         public Spec(
@@ -73,7 +115,7 @@ public final class PnkDraftBuilder {
                 List<String> requiredFeatures,
                 int baseline) {
             this(titleId, name, version, buildTag, displayVersion, mainBuildId, sdkBuildId,
-                    engineHint, romfsMarker, toolsVersion, requiredFeatures, baseline, null);
+                    engineHint, romfsMarker, toolsVersion, requiredFeatures, baseline, null, 0L);
         }
 
         public Spec(
@@ -90,6 +132,25 @@ public final class PnkDraftBuilder {
                 List<String> requiredFeatures,
                 int baseline,
                 List<String> modules) {
+            this(titleId, name, version, buildTag, displayVersion, mainBuildId, sdkBuildId,
+                    engineHint, romfsMarker, toolsVersion, requiredFeatures, baseline, modules, 0L);
+        }
+
+        public Spec(
+                String titleId,
+                String name,
+                String version,
+                String buildTag,
+                String displayVersion,
+                String mainBuildId,
+                String sdkBuildId,
+                String engineHint,
+                String romfsMarker,
+                String toolsVersion,
+                List<String> requiredFeatures,
+                int baseline,
+                List<String> modules,
+                long exefsTotalMemoryBytes) {
             this.titleId = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
             this.name = cleanText(name);
             this.version = (version == null || version.trim().isEmpty()) ? "0.1.0" : version.trim();
@@ -106,6 +167,7 @@ public final class PnkDraftBuilder {
                     : Collections.unmodifiableList(new ArrayList<>(requiredFeatures));
             this.baseline = Math.max(0, baseline);
             this.modules = Collections.unmodifiableList(sanitizeModules(modules));
+            this.memUsedBytes = resolveMemUsedBytes(exefsTotalMemoryBytes);
         }
     }
 
@@ -188,6 +250,53 @@ public final class PnkDraftBuilder {
         String sdkId = readNsoBuildId(new File(exefs, "sdk"));
         if (sdkId != null) out.put("sdk", sdkId);
         return out;
+    }
+
+    private static long leU32(byte[] b, int off) {
+        return (b[off] & 0xffL)
+                | ((b[off + 1] & 0xffL) << 8)
+                | ((b[off + 2] & 0xffL) << 16)
+                | ((b[off + 3] & 0xffL) << 24);
+    }
+
+    /**
+     * Reads the uncompressed mapped memory footprint (4 KiB-aligned text + ro + data + bss)
+     * from an NSO0 header so large multi-module games get an accurate `mem_used` value.
+     */
+    public static long readNsoMemoryBytes(File file) throws IOException {
+        if (file == null || !file.isFile() || file.length() < 0x40) return 0L;
+        byte[] h = new byte[0x40];
+        try (InputStream in = new FileInputStream(file)) {
+            int off = 0;
+            while (off < h.length) {
+                int n = in.read(h, off, h.length - off);
+                if (n <= 0) return 0L;
+                off += n;
+            }
+        }
+        if (h[0] != 'N' || h[1] != 'S' || h[2] != 'O' || h[3] != '0') return 0L;
+        long textMem = leU32(h, 0x18);
+        long roMem = leU32(h, 0x28);
+        long dataMem = leU32(h, 0x38);
+        long bssMem = leU32(h, 0x3C);
+        long page = 0x1000L;
+        long total = ((textMem + page - 1L) & -page)
+                + ((roMem + page - 1L) & -page)
+                + ((dataMem + bssMem + page - 1L) & -page);
+        return total > 0L ? total : 0L;
+    }
+
+    /** Sums mapped NSO0 memory bytes for `main`, `subsdk0..9`, and `sdk` in {@code dumpRoot}'s ExeFS. */
+    public static long readExefsTotalMemoryBytes(File dumpRoot) throws IOException {
+        if (dumpRoot == null || !dumpRoot.isDirectory()) return 0L;
+        File exefs = findExefsDir(dumpRoot);
+        if (exefs == null) return 0L;
+        long total = readNsoMemoryBytes(new File(exefs, "main"));
+        for (int i = 0; i < 10; i++) {
+            total += readNsoMemoryBytes(new File(exefs, "subsdk" + i));
+        }
+        total += readNsoMemoryBytes(new File(exefs, "sdk"));
+        return total;
     }
 
     /**
@@ -399,7 +508,7 @@ public final class PnkDraftBuilder {
         game.append("app_pool\t0xCD500000\n");
         game.append("sys_resource\t0x2000000\n");
         game.append("address_space\t39\n");
-        game.append("mem_used\t0x4C00000\n");
+        game.append("mem_used\t0x").append(Long.toHexString(spec.memUsedBytes).toUpperCase(Locale.ROOT)).append('\n');
         game.append("build\t").append(spec.buildTag)
                 .append('\t').append(spec.displayVersion)
                 .append("\tmain=").append(spec.mainBuildId);
