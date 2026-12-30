@@ -1692,7 +1692,11 @@ typedef struct gb_job { struct gb_job *next; segvec v; uintptr_t lo, hi; } gb_jo
 static gb_job *g_gb_head, *g_gb_tail; static pthread_mutex_t g_gbmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gbcv = PTHREAD_COND_INITIALIZER;
 static int giveback_async(void) {
     static int v = -1;
-    if (v < 0) { v = VKA_ENV("DM_VK_GIVEBACK_ASYNC", DM_GAME_POOL_GIVEBACK_ASYNC) != 0; if (v) VLOG("pool give-backs on a worker thread (DM_VK_GIVEBACK_ASYNC=1, or this game's default)"); }
+    if (v < 0) {
+        int def = (V.driver_id == VK_DRIVER_ID_MESA_TURNIP) ? 1 : DM_GAME_POOL_GIVEBACK_ASYNC;
+        v = VKA_ENV("DM_VK_GIVEBACK_ASYNC", def) != 0;
+        if (v) VLOG("pool give-backs on a worker thread (DM_VK_GIVEBACK_ASYNC=1, Turnip default, or game profile)");
+    }
     return v;
 }
 static void *gb_worker(void *arg) {

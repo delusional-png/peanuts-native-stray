@@ -323,7 +323,14 @@ static int init_once(void) {
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
-    f2.features.robustBufferAccess = VK_FALSE; f13.robustImageAccess = VK_FALSE;
+    {   // robustBufferAccess (core-0.1.7): default on for Arm's Mali stock driver, off elsewhere; DM_VK_ROBUST_BUFFER=0|1 overrides
+        int rb = VKA_ENV("DM_VK_ROBUST_BUFFER", -1);
+        int want = rb >= 0 ? rb != 0 : (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY);
+        int has = f2.features.robustBufferAccess != 0;
+        f2.features.robustBufferAccess = want && has ? VK_TRUE : VK_FALSE;
+        if (want) VLOG("robustBufferAccess: %s (%s)", want && has ? "on" : "off: device lacks it", rb >= 0 ? "DM_VK_ROBUST_BUFFER=1" : "Arm Mali default");
+    }
+    f13.robustImageAccess = VK_FALSE;
     f12.bufferDeviceAddressCaptureReplay = VK_FALSE; f12.bufferDeviceAddressMultiDevice = VK_FALSE;
     frob.robustBufferAccess2 = VK_FALSE; frob.robustImageAccess2 = VK_FALSE;   // only nullDescriptor: unbound slots read a null descriptor
     ffault.deviceFaultVendorBinary = VK_FALSE; g_fault_on = x_fault && ffault.deviceFault;   // (the vendor's binary dump: not read)
@@ -355,6 +362,17 @@ static int init_once(void) {
     if (!fm5.maintenance5) vk.vkCmdBindIndexBuffer2KHR = NULL;   // bounded draw ranges
     else if (core_m5) vk.vkCmdBindIndexBuffer2KHR = (PFN_vkCmdBindIndexBuffer2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdBindIndexBuffer2");
     VLOG("bounded index buffer bindings: %s", vk.vkCmdBindIndexBuffer2KHR ? (core_m5 ? "core 1.4" : "KHR_maintenance5") : "unavailable");
+    // DM_VK_FILL_SPLIT (core-0.1.7): Qualcomm's stock driver silently drops vkCmdFillBuffer < 64 KiB starting at a 64 KiB-aligned offset.
+    // Default on for Qualcomm proprietary driver, off elsewhere; DM_VK_FILL_SPLIT=0|1 overrides.
+    {
+        int fs = VKA_ENV("DM_VK_FILL_SPLIT", -1);
+        int want_fs = fs >= 0 ? fs != 0 : (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+        if (want_fs && vk.vkCmdFillBuffer && vk.vkCmdUpdateBuffer) {
+            extern void vka_install_fill_split(void);
+            vka_install_fill_split();
+            VLOG("vkCmdFillBuffer 64 KiB split workaround: on (%s)", fs >= 0 ? "DM_VK_FILL_SPLIT=1" : "Qualcomm default");
+        }
+    }
     if (V.xfb && !(vk.vkCmdBindTransformFeedbackBuffersEXT && vk.vkCmdBeginTransformFeedbackEXT && vk.vkCmdEndTransformFeedbackEXT)) V.xfb = 0;   // transform feedback (vka_tf.c)
     if (V.fb_loop && !vk.vkCmdSetAttachmentFeedbackLoopEnableEXT) V.fb_loop = 0;   // feedback loops
     VLOG("attachment feedback loops (VK_EXT_attachment_feedback_loop_layout + _dynamic_state): %s", V.fb_loop ? "on: a draw sampling its own attachment says so (DM_VK_FB_LOOP=0: off)" :
@@ -1485,4 +1503,23 @@ void vka_gpu_floor(void) {
     if (again) sent_f = f;
     floor_set_(s, 0, again);
     { extern void peanuts_gpu_floor_beat(int, int) __attribute__((weak)); if (g_kg_host && !V.perf_hint && peanuts_gpu_floor_beat && VKA_ENV("PN_GPU_FLOOR_BEAT", 1)) peanuts_gpu_floor_beat(s, VKA_ENV("PN_GPU_FLOOR_BEAT_MS", 8)); }   // the floor reaches the clock on "highest only" kernels (engine/peanuts/peanuts_gpufloor.c)
+}
+
+// DM_VK_FILL_SPLIT (core-0.1.7): Qualcomm's stock driver silently drops vkCmdFillBuffer < 64 KiB
+// starting at a 64 KiB-aligned offset. Split the leading 4 bytes via vkCmdUpdateBuffer so the
+// remaining vkCmdFillBuffer starts at offset + 4 (no longer 64 KiB-aligned).
+static PFN_vkCmdFillBuffer g_real_fill_buffer;
+static void VKAPI_CALL vka_fill_split_cb(VkCommandBuffer cb, VkBuffer dst, VkDeviceSize offset, VkDeviceSize size, uint32_t data) {
+    if (size != VK_WHOLE_SIZE && size > 0 && size < 65536 && (offset & 65535ull) == 0 && (size & 3ull) == 0 && vk.vkCmdUpdateBuffer) {
+        vk.vkCmdUpdateBuffer(cb, dst, offset, 4, &data);
+        if (size > 4) g_real_fill_buffer(cb, dst, offset + 4, size - 4, data);
+        return;
+    }
+    g_real_fill_buffer(cb, dst, offset, size, data);
+}
+void vka_install_fill_split(void) {
+    if (vk.vkCmdFillBuffer && vk.vkCmdFillBuffer != vka_fill_split_cb) {
+        g_real_fill_buffer = vk.vkCmdFillBuffer;
+        vk.vkCmdFillBuffer = vka_fill_split_cb;
+    }
 }
