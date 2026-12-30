@@ -3139,7 +3139,12 @@ _UE3_WHOLE_BLOCKS = (0x10000, 0x20000, 0x40000, 0x80000, 0x100000)
 def ue3_package(head): return head[:4] == UE3_TAG and len(head) >= 8 and (0 < struct.unpack_from('<H', head, 4)[0] < 0x8000 or struct.unpack_from('<I', head, 4)[0] in _UE3_WHOLE_BLOCKS)
 
 def _ue3_block_decode(blk, u):
-    """Decode one UE3 compressed chunk block (zlib, LZ4 block as in BioShock Infinite, else Oodle)."""
+    """Decode one UE3 compressed chunk block (Oodle, zlib, or LZ4 block as in BioShock Infinite)."""
+    if len(blk) >= 2 and blk[0] in (0x8C, 0xCC):
+        if _OODLE_OOZ and (blk[1] & 0x7F) == 0x02:
+            raise ValueError('unsupported Oodle codec 0x02')
+        try: return oodle(blk, u)
+        except Exception: pass
     if blk[:1] == b'\x78':
         try: return zlib.decompress(blk)
         except zlib.error: pass
@@ -3151,19 +3156,73 @@ def _ue3_block_decode(blk, u):
         pass
     return oodle(blk, u)
 
+def _ue3_is_chunk64(d, i):
+    if i + 32 > len(d) or d[i:i + 8] != UE3_TAG + b'\x00\x00\x00\x00':
+        return False
+    bs, cs, us = struct.unpack_from('<QQQ', d, i + 8)
+    if not (0 < bs <= 0x1000000 and 0 < cs <= len(d) - i and 0 < us):
+        return False
+    nb = (us + bs - 1) // bs
+    return i + 32 + 16 * nb + cs <= len(d)
+
+def _ue3_is_chunk32(d, i):
+    if i + 16 > len(d) or d[i:i + 4] != UE3_TAG:
+        return False
+    bs, cs, us = struct.unpack_from('<III', d, i + 4)
+    if not (0 < bs <= 0x1000000 and 0 < cs <= len(d) - i and 0 < us):
+        return False
+    nb = (us + bs - 1) // bs
+    return i + 16 + 8 * nb + cs <= len(d)
+
+def _ue3_find_next_chunk(d, start):
+    j = d.find(UE3_TAG, start)
+    while j >= 0 and not (_ue3_is_chunk64(d, j) or _ue3_is_chunk32(d, j)):
+        j = d.find(UE3_TAG, j + 4)
+    return j
+
 def ue3_body(d, label):
     """An Unreal Engine 3 package with its compressed chunks decoded: the summary, then chunks, each {tag, u32 block size, u32 compressed and raw size of the chunk, then per block a u32
-    compressed and raw size} and the blocks (Batman: Arkham Knight: blocks of 0x20000 bytes, Oodle Mermaid, 8C 0A; BioShock Infinite: LZ4 blocks, including whole-file compressed packages
-    whose first chunk sits at offset 0 and 32 KB zero-padded tails; a block stored whole has its two sizes equal). Zlib and LZ4 blocks are decoded here,
-    the others go to the game's own decoder (oodle). A package without chunks is returned as it is"""
+    compressed and raw size} (or 64-bit tag+sizes as in Mortal Kombat 11 / NetherRealm UE3: u64 tag 0x9E2A83C1, u64 block/comp/raw sizes, u64 per-block comp/raw sizes) and the blocks
+    (Batman: Arkham Knight: blocks of 0x20000 bytes, Oodle Mermaid, 8C 0A; BioShock Infinite: LZ4 blocks, including whole-file compressed packages whose first chunk sits at offset 0 and
+    32 KB zero-padded tails; a block stored whole has its two sizes equal). Zlib and LZ4 blocks are decoded here, the others go to the game's own decoder (oodle). A package without chunks is returned as it is"""
     whole = len(d) >= 16 and d[:4] == UE3_TAG and struct.unpack_from('<I', d, 4)[0] in _UE3_WHOLE_BLOCKS
-    i = 0 if whole else d.find(UE3_TAG, 4)
+    i = 0 if whole else _ue3_find_next_chunk(d, 4)
     if i < 0: return d
     out = [] if whole else [d[:i]]
+    decoded_chunks = 0
+    decoded_blocks = 0
+    first_chunk64_err = None
     while i < len(d):
         if d[i:i + 4] != UE3_TAG:
             if not any(d[i:]): break   # BioShock Infinite: 32 KB zero padding after the last chunk
+            nxt = _ue3_find_next_chunk(d, i + 1)
+            if nxt >= 0:
+                i = nxt
+                continue
+            if decoded_chunks > 0: break   # NetherRealm / MK11: non-zero trailing footer (e.g. mko\0) after the last chunk
             red(f'{label}: no compressed chunk at {i:#x} (the chunks do not run to the end of the package)')
+        if _ue3_is_chunk64(d, i):
+            bs, cs, us = struct.unpack_from('<QQQ', d, i + 8)
+            nb = (us + bs - 1) // bs; o = i + 32 + 16 * nb
+            for k in range(nb):
+                c, u = struct.unpack_from('<QQ', d, i + 32 + 16 * k)
+                blk = span(d, o, c, f'{label} chunk64 at {i:#x} block {k}')
+                if c == u:
+                    out.append(blk)
+                    decoded_blocks += 1
+                else:
+                    try:
+                        out.append(_ue3_block_decode(blk, u))
+                        decoded_blocks += 1
+                    except (SystemExit, Exception) as e:
+                        # NetherRealm / MK11 stores the tiny name/import table chunk with Oodle codec 0x02
+                        # while shader cache chunks use 0x8c 0x06 (Kraken). Skip unsupported blocks and continue.
+                        if first_chunk64_err is None:
+                            first_chunk64_err = e
+                o += c
+            decoded_chunks += 1
+            i = o
+            continue
         if i + 16 > len(d): red(f'{label}: truncated compressed chunk at {i:#x}')
         bs, cs, us = struct.unpack_from('<III', d, i + 4)
         if not bs: red(f'{label}: chunk at {i:#x} has block size 0')
@@ -3172,7 +3231,11 @@ def ue3_body(d, label):
             c, u = struct.unpack_from('<II', d, i + 16 + 8 * k)
             blk = span(d, o, c, f'{label} chunk at {i:#x} block {k}')
             out.append(blk if c == u else _ue3_block_decode(blk, u)); o += c
+        decoded_chunks += 1
+        decoded_blocks += 1
         i = o
+    if decoded_blocks == 0 and first_chunk64_err is not None:
+        raise first_chunk64_err
     return b''.join(out)
 
 DNBC_MAGIC = b'DNBC'
@@ -3244,11 +3307,30 @@ def ue3_shaders(d, label):
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
         if c + 0x708 > len(d): continue
-        n = struct.unpack_from('<I', d, c + 0x704)[0]; a = c - n
-        if a < 12 or d[a:a + 4] not in (GFX_MAGIC, CS_MAGIC): continue
-        nctl = next((lc for k in (4, 8) if a - k - 4 >= 0 for ln, lc in [struct.unpack_from('<II', d, a - k - 4)] if ln == n and 0x760 <= lc <= 0x1000), None)
-        if nctl is None or c + nctl > len(d): continue
-        ctl, code = d[c:c + nctl], d[a:c]
+        n = struct.unpack_from('<I', d, c + 0x704)[0]
+        if n < 0x40: continue
+        ctl = code = None
+        # Layout A (Batman: Arkham Knight): code area immediately before control section
+        a = c - n
+        if a >= 12 and d[a:a + 4] in (GFX_MAGIC, CS_MAGIC):
+            nctl = next((lc for k in (4, 8) if a - k - 4 >= 0 for ln, lc in [struct.unpack_from('<II', d, a - k - 4)] if ln == n and 0x760 <= lc <= 0x1000), None)
+            if nctl is None:
+                lc = struct.unpack_from('<I', d, c + 0x20)[0]
+                if 0x760 <= lc <= 0x4000 and c + lc <= len(d):
+                    nctl = lc
+            if nctl is not None and c + nctl <= len(d):
+                ctl, code = d[c:c + nctl], d[a:c]
+        # Layout B (Mortal Kombat 11 / NetherRealm UE3): control section immediately before code area
+        if ctl is None:
+            cands = [struct.unpack_from('<I', d, c + 0x20)[0]]
+            if c >= 4:
+                cands.append(struct.unpack_from('<I', d, c - 4)[0])
+            for lc in cands:
+                a2 = c + lc
+                if 0x760 <= lc <= 0x100000 and a2 + n <= len(d) and d[a2:a2 + 4] in (GFX_MAGIC, CS_MAGIC):
+                    ctl, code = d[c:c + lc], d[a2:a2 + n]
+                    break
+        if ctl is None or code is None: continue
         st = 'cs' if code[:4] == CS_MAGIC else sph_stage(code)
         why = check(label, st, ctl, code) if st else 'no stage in the code area header'
         if why: red(f'{label}: shader record at {c:#x} ({st}): {why}')
@@ -4820,7 +4902,10 @@ def direct_file(args, targets, keys):
             else:
                 d = ue3_body(raw, '/' + rel) if ue3_package(head) else raw
                 want = set(keys)
-                found += [r for r in ue3_dnbc_direct(d, '/' + rel, sorted({o for _, _, o in targets})) if skey(r[2], r[3]) in want]
+                res = ue3_dnbc_direct(d, '/' + rel, sorted({o for _, _, o in targets}))
+                if not res:
+                    res = ue3_shaders(d, '/' + rel)
+                found += [r for r in res if skey(r[2], r[3]) in want]
         else:
             if any(k in ('IDRK', 'UE3', 'UE3LZ4') for _, k, _ in targets): return None
             if head[:8] == b'UnityFS\0' or head[:4] in (BND2, SPKG, RFRM, b'BERG', MTARC, SCNE, b'BMSG', b'SRYK') or head[:3] == b'PAK' or head[:8] == GFPAK or ue3_package(head) or head[:4] == b'\0\0\1\0' and path.endswith('.gz'): return None
