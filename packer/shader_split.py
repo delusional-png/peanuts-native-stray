@@ -4887,20 +4887,85 @@ def scan_batch(jobs):   # scan_file over a batch of jobs, in a pool worker
 
 SPILL = int(os.environ.get('DM_SPLIT_SPILL', 32 << 20))   # bytes: a worker's pickled result larger than this comes back through a file (scan_batch_spilled)
 
+class _SpillWriter:
+    """Streaming pickle sink: buffers up to limit bytes in RAM, then spills straight to a temp file without allocating one huge contiguous bytes object."""
+    def __init__(self, limit):
+        self.limit, self.buf, self.f, self.path = limit, io.BytesIO(), None, None
+
+    def write(self, b):
+        if self.f is not None:
+            return self.f.write(b)
+        if self.buf.tell() + len(b) > self.limit:
+            import tempfile
+            fd, self.path = tempfile.mkstemp(prefix='dm_split_', suffix='.pkl')
+            self.f = os.fdopen(fd, 'wb')
+            self.f.write(self.buf.getvalue())
+            self.buf.close()
+            self.buf = None
+            return self.f.write(b)
+        return self.buf.write(b)
+
+    def finish(self):
+        if self.f is not None:
+            self.f.close()
+            self.f = None
+            return 'f', self.path
+        data = self.buf.getvalue()
+        self.buf.close()
+        self.buf = None
+        return 'b', data
+
+    def abort(self):
+        if self.f is not None:
+            try: self.f.close()
+            except OSError: pass
+            self.f = None
+        if self.path:
+            try: _remove(self.path)
+            except OSError: pass
+            self.path = None
+        if self.buf is not None:
+            self.buf.close()
+            self.buf = None
+
+def _check_pickle_allowed(f):
+    """Verify every GLOBAL / STACK_GLOBAL class in a pickle stream is in ResultUnpickler.ALLOWED without materializing a second copy of large byte payloads."""
+    import pickletools
+    strings = []
+    for op, arg, _ in pickletools.genops(f):
+        nm = op.name
+        if nm in ('SHORT_BINUNICODE', 'BINUNICODE', 'BINUNICODE8', 'UNICODE', 'STRING', 'SHORT_BINSTRING', 'BINSTRING'):
+            strings.append(arg)
+            if len(strings) > 4:
+                del strings[:-2]
+        elif nm == 'GLOBAL':
+            mod, _, cls = arg.partition(' ')
+            if (mod, cls) not in ResultUnpickler.ALLOWED:
+                raise Refused(f'{mod}.{cls} is not a type a scan result holds')
+            strings.clear()
+        elif nm == 'STACK_GLOBAL':
+            if len(strings) < 2:
+                raise Refused('malformed STACK_GLOBAL in scan cache')
+            mod, cls = strings[-2], strings[-1]
+            if (mod, cls) not in ResultUnpickler.ALLOWED:
+                raise Refused(f'{mod}.{cls} is not a type a scan result holds')
+            strings.clear()
+        elif nm not in ('MEMOIZE', 'BINGET', 'LONG_BINGET', 'GET', 'BINPUT', 'LONG_BINPUT', 'PUT'):
+            strings.clear()
+
 def scan_batch_spilled(jobs):
     """scan_batch in a pool worker, its result pickled here: ('b', bytes) when small, ('f', path) of a temporary file holding it when larger than SPILL.
     The pool sends a worker's result back through a pipe in one write; on Windows a write of a very large result (one archive's shaders, hundreds of MB)
     fails with WinError 87 (ERROR_INVALID_PARAMETER) in multiprocessing's PipeConnection, and the split stopped (Pokemon Pokopia, issue #202).
-    unspill reads it back in the parent and deletes the file"""
-    data = pickle.dumps(scan_batch(jobs), protocol=pickle.HIGHEST_PROTOCOL)
-    if len(data) <= SPILL: return 'b', data
-    import tempfile
-    fd, path = tempfile.mkstemp(prefix='dm_split_', suffix='.pkl')
+    Streams directly to disk past SPILL so large batches never allocate a giant contiguous bytes buffer (Android Scudo OOM). unspill reads it back in the parent and deletes the file"""
+    res = scan_batch(jobs)
+    w = _SpillWriter(SPILL)
     try:
-        with os.fdopen(fd, 'wb') as f: f.write(data)
+        pickle.dump(res, w, protocol=pickle.HIGHEST_PROTOCOL)
+        return w.finish()
     except BaseException:
-        _remove(path); raise
-    return 'f', path
+        w.abort()
+        raise
 
 def unspill(v):   # scan_batch_spilled's value → scan_batch's result; a file is deleted once read. Read with ResultUnpickler: only the types a scan result holds
     kind, x = v
@@ -5030,8 +5095,12 @@ class ScanCache:
                 with self._write(name) as f:
                     pickle.dump(self.new, f, pickle.HIGHEST_PROTOCOL)
                     if not self.checked:
+                        size = f.tell()
                         f.seek(0)
-                        ResultUnpickler(f).load()
+                        if size <= (8 << 20):
+                            ResultUnpickler(f).load()
+                        else:
+                            _check_pickle_allowed(f)
                 self.checked = True
             except Refused as e: self._off(f'{e}: ResultUnpickler.ALLOWED must take it'); return
             except OSError as e: self._off(e); return

@@ -340,7 +340,7 @@ public final class PackService extends Service {
             return START_NOT_STICKY;   // a check the process did not live through is started again by ReuseCheck, not by a sticky restart (which resumes jobs)
         }
 
-        if ("running".equals(j.state())) {   // still "running" at a start: look up why the previous pack process ended
+        if ("running".equals(j.state()) || ("paused".equals(j.state()) && "ended".equals(j.reason()))) {   // still "running" (or watchdog-paused as ended after crash/OOM): look up why the previous pack process ended
             // ...unless the app was installed again after the job's last note: an update ends every process of the app, and that is no sign of low memory.
             // Three installs during one build left Mario Kart 8 Deluxe's on one worker with 10 GB free
             if (Job.installed(this) > j.updated()) stepLog(j, "the build's process ended when the app was updated; resuming with the same workers (level " + j.memLevel() + "; " + memLine() + ")");
