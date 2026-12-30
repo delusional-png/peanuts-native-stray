@@ -104,7 +104,7 @@ final class Updater {
     static boolean available(Context c) { return !sources(c).isEmpty(); }
 
     static final String PEANUTS_REPO = "igawa6/peanuts-native";   // where the Peanuts app's releases are published
-    static final String PNK_PREVIEW_VERSION = "0.1.13";   // PNK Maker Preview track version
+    static final String PNK_PREVIEW_VERSION = "0.1.15";   // PNK Maker Preview track version
 
     private static boolean isPnkPreview(Context c) {
         return override(c).isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanutstest");
