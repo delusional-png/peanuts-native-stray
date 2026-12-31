@@ -194,5 +194,19 @@ class Results(unittest.TestCase):
         self.assertEqual(order, ['sync'] + ['replace'] * len(keys))
         self.assertEqual(sorted(os.listdir(self.res)), [k + '.r' for k in keys])
 
+    def test_skip_val_stamp_invalidation_and_noop(self):
+        p = self.write('00000000000000f0')
+        self.ns['VAL_ID'] = 'skip'
+        self.assertEqual(self.ns['result_file'](str(p)), (None, False))
+        self.ns['write_result']('00000000000000f0', 'ok', '', ({'stage': 'ps'}, [(0, 4, b'\x03\x02\x23\x07', 0, None)]), None)
+        h, cut = self.ns['result_file'](str(p))
+        self.assertEqual((h['val'], cut), ('skip', False))
+        src = (TOOLS / 'vk_android_build.py').read_text()
+        tree = ast.parse(src)
+        val_fn = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'validate']
+        vns = {'VALIDATE': None}
+        exec(compile(ast.Module(body=val_fn, type_ignores=[]), 'vk_android_build.py', 'exec'), vns)
+        self.assertIsNone(vns['validate'](b'\x03\x02\x23\x07', '/tmp', 'k_0'))
+
 if __name__ == '__main__':
     unittest.main()

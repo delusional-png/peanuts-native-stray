@@ -357,9 +357,11 @@ if f'"{CHAIN}"' not in open(dmsh_chain.HEADER).read(): sys.exit(f'[RED] {dmsh_ch
 if committed_version() != VKV or committed_version('DMSH_VK_ABI') != delta.abi_digest():
     sys.exit(f'[RED] {HEADER_VK} does not hold the current Vulkan library version {VKV} and ABI {delta.abi_digest()}: run vk_android_build.py --header and commit it')
 ABI = delta.abi_digest()
-SPIRV_VAL = os.environ.get('SPIRV_VAL') or shutil.which('spirv-val')
-if not SPIRV_VAL: sys.exit('[RED] no spirv-val (SPIRV-Tools: brew install spirv-tools, or micromamba install -c conda-forge spirv-tools)')
-VALIDATE = spirv_validator(SPIRV_VAL); VAL_ID = VALIDATE.version   # in each result's stamp: another validator builds the results again
+SKIP_VAL = os.environ.get('DMSH_VK_SKIP_VAL') == '1'
+SPIRV_VAL = None if SKIP_VAL else (os.environ.get('SPIRV_VAL') or shutil.which('spirv-val'))
+if not SKIP_VAL and not SPIRV_VAL: sys.exit('[RED] no spirv-val (SPIRV-Tools: brew install spirv-tools, or micromamba install -c conda-forge spirv-tools)')
+VALIDATE = None if SKIP_VAL else spirv_validator(SPIRV_VAL)
+VAL_ID = 'skip' if SKIP_VAL else VALIDATE.version   # in each result's stamp: another validator builds the results again
 XLATE = os.environ.get('XLATE', os.path.join(dmsh_chain.XLATE_DIR, 'dmsh_xlate'))
 XLATE_LIB = XlateLib(XLATE) if is_lib(XLATE) else None
 WORKER = globals().get("VK_BUILD_WORKER")   # set when this run is one of the build's worker interpreters (DMSH_VK_PROCS, Pool below) or processes (DMSH_VK_WORKER, 'proc')
@@ -629,6 +631,7 @@ def drv_reads(binds, m):
 
 
 def validate(data, w, tag):
+    if VALIDATE is None: return None
     err = VALIDATE(data)
     return None if err is None else err[:200]
 
@@ -1348,7 +1351,7 @@ else:   # in the result folder: a killed build's leftovers go with the next run
 # DMSH_VK_PROCS worker interpreters (default 1: this process's threads only). Workers need the library forms of the translator and the validator: a sub-interpreter
 # may not start programs. Each worker runs J / PROCS threads (at least one)
 PROCS = max(1, int(os.environ.get('DMSH_VK_PROCS') or '1'))
-if PROCS > 1 and not (XLATE_LIB and isinstance(VALIDATE, SpirvValLib)):
+if PROCS > 1 and not (XLATE_LIB and (SKIP_VAL or isinstance(VALIDATE, SpirvValLib))):
     print(f'DMSH_VK_PROCS={PROCS}: the translator or the validator is a program, which a worker interpreter cannot start: threads of this process only', flush=True); PROCS = 1
 WORKER_SETUP = '''if 1:
     import json, os, sys
@@ -1602,7 +1605,8 @@ print('  by stage: ' + ', '.join(f'{s} {n}/{m}' for s, m in sorted(collections.C
 for lvl in [k for k in st if k != 'ok']:
     for e, n in collections.Counter(re.sub(r'\b[0-9a-f]{16}\b|%\d+|\d+', '#', r[2]) for r in results if r[1] == lvl).most_common(10): print(f'  [{lvl}] {n:5d}  {e}')
 mods = sum(len(r[3][1]) for r in results if r[1] == 'ok'); raw = sum(m[1] for r in results if r[1] == 'ok' for m in r[3][1])
-print(f'modules {mods}, every one valid for spirv-val --target-env vulkan1.3 ({sum(1 for x in okr if x["flags"] & VK["F_GL_DEPTH"])} with the GL depth constant); library {lib}: {size / 1e6:.1f} MB ({raw / 1e6:.1f} MB of SPIR-V before compression)')
+_val_txt = 'spirv-val skipped (DMSH_VK_SKIP_VAL=1)' if SKIP_VAL else 'every one valid for spirv-val --target-env vulkan1.3'
+print(f'modules {mods}, {_val_txt} ({sum(1 for x in okr if x["flags"] & VK["F_GL_DEPTH"])} with the GL depth constant); library {lib}: {size / 1e6:.1f} MB ({raw / 1e6:.1f} MB of SPIR-V before compression)')
 fl = collections.Counter(n for x in okr for n, v in VK.items() if n.startswith('F_') and x['flags'] & v)
 print('flags: ' + ', '.join(f'{n[2:].lower()} {fl[n]}' for n in sorted(fl)))
 _vn = {v: n[4:].lower() for n, v in VK.items() if n.startswith('MOD_')}
