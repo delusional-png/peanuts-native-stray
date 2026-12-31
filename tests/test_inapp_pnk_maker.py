@@ -264,7 +264,35 @@ public class InAppPnkMakerJvmTest {
         Files.write(new File(provProf, "shader_map.tsv").toPath(), "# shader_key\tsource\n".getBytes(StandardCharsets.UTF_8));
         check(PnkDraftBuilder.adoptSplitTablesIfProvisional(savedTables, provProf), "re-adopts from split_tables after placeForPack");
 
-        System.out.println("PASS: all 19 InAppPnkMakerJvmTest checks succeeded");
+        // 20. prepareTryAnywayProfile creates a non-mutating overlay with split/ tables & omits mismatched manifests
+        File taProf = new File(tmp, "ta_prof/0100F2200C984000");
+        File taCheats = new File(taProf, "cheats");
+        taCheats.mkdirs();
+        Files.write(new File(taProf, "game.tsv").toPath(), "title_id\t0100F2200C984000\nname\tMK11\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(taProf, "dual_want.tsv").toPath(), "deadbeef\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(taCheats, "0123456789ABCDEF.txt").toPath(), "[60FPS]\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(taProf, "shader_map.tsv").toPath(), "vs.bin\t0\t10\taaaa1111aaaa1111\t/v1026\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(taProf, "vk_delta.tsv").toPath(), "# stale manifest\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(taProf, "shader_seen.tsv").toPath(), "aaaa1111aaaa1111\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(taProf, "shader_optional.tsv").toPath(), "aaaa1111aaaa1111\n".getBytes(StandardCharsets.UTF_8));
+        File taSplit = new File(tmp, "ta_split");
+        taSplit.mkdirs();
+        Files.write(new File(taSplit, "shader_map.tsv").toPath(), "vs.bin\t0\t10\tbbbb2222bbbb2222\t/v100\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(taSplit, "shader_facts.tsv").toPath(), "bbbb2222bbbb2222\t{}\n".getBytes(StandardCharsets.UTF_8));
+        File taRoot = new File(tmp, "try_anyway_profile");
+        File taOut = PnkDraftBuilder.prepareTryAnywayProfile(taSplit, taProf, taRoot, "0100F2200C984000");
+        check(taOut != null && taOut.getName().equals("0100F2200C984000"), "overlay folder named after titleId");
+        check(new File(taOut, "game.tsv").isFile(), "overlay copies game.tsv");
+        check(new File(taOut, "dual_want.tsv").isFile(), "overlay copies dual_want.tsv");
+        check(new File(taOut, "cheats/0123456789ABCDEF.txt").isFile(), "overlay copies subdirectories");
+        check(!new File(taOut, "vk_delta.tsv").exists(), "overlay omits mismatched vk_delta.tsv");
+        check(!new File(taOut, "shader_seen.tsv").exists(), "overlay omits mismatched shader_seen.tsv");
+        check(!new File(taOut, "shader_optional.tsv").exists(), "overlay omits mismatched shader_optional.tsv");
+        check(new String(Files.readAllBytes(new File(taOut, "shader_map.tsv").toPath()), StandardCharsets.UTF_8).contains("bbbb2222bbbb2222"), "overlay uses split shader_map.tsv");
+        check(new File(taOut, "shader_pairs.tsv").isFile(), "overlay guarantees shader_pairs.tsv exists");
+        check(new String(Files.readAllBytes(new File(taProf, "shader_map.tsv").toPath()), StandardCharsets.UTF_8).contains("aaaa1111aaaa1111"), "installed profile shader_map.tsv untouched");
+
+        System.out.println("PASS: all 20 InAppPnkMakerJvmTest checks succeeded");
     }
 }
 """

@@ -230,6 +230,7 @@ public final class PackService extends Service {
         if (checkAsked && !check && j != null && "done".equals(j.state()) && j.apkChanged() && dev.peanuts.build.ReuseCheck.due(getNoBackupFilesDir(), j.titleId())) {
             dev.peanuts.build.CheckDue.drop(new File(getNoBackupFilesDir(), "reuse/" + j.titleId()), j.pack());   // j.pack(): the unchecked marker naming check.todo's library beside its library (CheckDue.drop, critique B1)   // an app update since the build: this app can never check it, and it was asked again every two minutes (found in review)
             try { Outputs.delete(new File(j.dir(), "split")); } catch (IOException e) { Log.w(TAG, "split: " + e.getMessage()); }   // kept for the check only
+            Job.deleteTree(new File(j.dir(), "try_anyway_profile"));
             Log.i(TAG, "check: " + j.titleId() + ": the app was updated since the build: its full check is dropped (the next build makes a library of this app)");
         }
         if (checkAsked && !check && (worker == null || !worker.isAlive())) {
@@ -821,7 +822,10 @@ public final class PackService extends Service {
                 // the split and the translation results are not needed once the library is in the pack
                 try {
                     dev.peanuts.build.PnkDraftBuilder.preserveSplitTables(new File(j.dir(), "split"), new File(j.dir(), "split_tables"));
-                    if (!dev.peanuts.build.ReuseCheck.due(getNoBackupFilesDir(), j.titleId())) Outputs.delete(new File(j.dir(), "split"));   // kept for the full check of the shaders this build kept (checkKept), which deletes it
+                    if (!dev.peanuts.build.ReuseCheck.due(getNoBackupFilesDir(), j.titleId())) {
+                        Outputs.delete(new File(j.dir(), "split"));   // kept for the full check of the shaders this build kept (checkKept), which deletes it
+                        Job.deleteTree(new File(j.dir(), "try_anyway_profile"));
+                    }
                     else if (j.modArgs().isEmpty()) dev.peanuts.build.ReuseCheck.remember(getNoBackupFilesDir(), j.titleId(), j.file);   // the job it checks with, for every way a job ends (ReuseCheck.startAny); not a build with code mods, which runs no shaders step and keeps no split (found in review)
                 } catch (IOException e) {
                     Log.w(TAG, "split: " + e.getMessage());   // the job is done all the same; a later split begins by deleting it again
@@ -952,7 +956,10 @@ public final class PackService extends Service {
                 File unchecked = dev.peanuts.build.CheckDue.markIfDropped(new File(nb, "reuse/" + j.titleId()), j.pack(), todo);   // dropped here or by shader_reuse.py drop_check: <lib>.unchecked beside the pack's library (critique B1: no upgrade carries it)
                 if (unchecked != null) what += "; marked " + unchecked;
                 boolean due = dev.peanuts.build.ReuseCheck.due(nb, j.titleId());
-                if (!due) Outputs.delete(new File(j.dir(), "split"));
+                if (!due) {
+                    Outputs.delete(new File(j.dir(), "split"));
+                    Job.deleteTree(new File(j.dir(), "try_anyway_profile"));
+                }
                 fixed = dev.peanuts.build.ReuseCheck.replacedText(nb, j.titleId(), j.name(), since);
                 dev.peanuts.build.ReuseCheck.log(new File(j.dir(), "logs"), "check: " + what + (due ? "; the check is still due (another time)" : ""));
             } catch (IOException | RuntimeException e) {
@@ -1250,6 +1257,7 @@ public final class PackService extends Service {
         String keysFrom = ShaderLibs.SELECTED;   // where the shaders step's key list comes from, for its log line
         String absentFile = "";   // validated exclusions for this invocation, including paired pixel shaders
         String otherVersionsNote = null;   // the line for a dump that lacks only other listed versions' shaders (ShaderLibs.otherVersionsLine), for the step's log
+        String dmGame = j.titleId();   // profile ID or temporary Try anyway overlay folder (DM_GAME)
         // The tools' arguments: the in-process forms (pack_android.py --in-process: the rewriter in the same Python; shader_split.py with J=1 below: no process pool;
         // vk_android_build.py with the translator and the validator as libraries, XLATE / SPIRV_VAL below; the app's process must not fork, ONDEVICE.md "No subprocesses").
         // The split is resumable by RomFS file: its scan results are kept in the app's own storage (Job.splitScan, DM_SPLIT_RESUME, shader_split.py ScanCache) and a rerun scans only the files
@@ -1318,6 +1326,24 @@ public final class PackService extends Service {
 
                 String bad = j.tryAnyway() ? null : splitMatchesProfile(j, split);
                 if (bad != null) return bad;
+                File tryAnywayRoot = new File(od, "try_anyway_profile");
+                if (j.tryAnyway() && !engine.simulated()) {
+                    File profDir = new File(PackNative.repo(), "games/" + j.titleId());
+                    File profMap = new File(profDir, "shader_map.tsv");
+                    File splitMap = new File(split, "shader_map.tsv");
+                    if (!profMap.isFile() || !ShaderLibs.sameMapRows(profMap, splitMap)) {
+                        File overlayDir = dev.peanuts.build.PnkDraftBuilder.prepareTryAnywayProfile(split, profDir, tryAnywayRoot, j.titleId());
+                        if (overlayDir != null) {
+                            dmGame = overlayDir.getPath();
+                            Log.i(TAG, "shaders: Try anyway using split shader tables in " + dmGame + " instead of mismatched profile map");
+                            stepLog(j, "shaders: Try anyway using split shader tables instead of the mismatched profile map");
+                        }
+                    } else {
+                        Job.deleteTree(tryAnywayRoot);
+                    }
+                } else {
+                    Job.deleteTree(tryAnywayRoot);
+                }
                 tool = engine.simulated() ? "packer/vk_android_build.py" : "engine/peanuts/reuse/shader_reuse.py";   // vk_android_build.py run by a wrapper that keeps the older library's shaders whose translation is the same (issue #120)
                 argv = new String[] {"--target", "vulkan", new File(split, "pkg").getPath(), lib.getPath()};
                 // a profile with a selected set (shader_seen.tsv): only its keys, with their paired pixel shaders, as the Mac's selected build (peanuts-docs/development/android/SHADERS.md "Selected shaders")
@@ -1405,6 +1431,16 @@ public final class PackService extends Service {
                     File profGameTsv = new File(new File(new File(PackNative.repo(), "games"), j.titleId()), "game.tsv");
                     dev.peanuts.build.PnkDraftBuilder.ensureRuntimeProfileKeys(profGameTsv, j.titleId());
                 }
+                if (j.tryAnyway() && !engine.simulated()) {
+                    File overlayDir = new File(new File(od, "try_anyway_profile"), j.titleId());
+                    File overlayGameTsv = new File(overlayDir, "game.tsv");
+                    if (overlayGameTsv.isFile()) {
+                        if (dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
+                            dev.peanuts.build.PnkDraftBuilder.ensureRuntimeProfileKeys(overlayGameTsv, j.titleId());
+                        }
+                        dmGame = overlayDir.getPath();
+                    }
+                }
                 break;
             }
             default:
@@ -1437,7 +1473,7 @@ public final class PackService extends Service {
         stepLog(j, s + ": " + mem.why);
         if (j.memLevel() > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
         engine.clearenv();   // nothing another job's step or a short tool set (its env.txt lines): only what follows, for each step again
-        PackEngine.setenv("DM_GAME", j.titleId());
+        PackEngine.setenv("DM_GAME", dmGame);
         PackEngine.setenv("DM_REWRITE_J", "1");
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));
         // the split's J is its process pool, one worker per fast core (CpuCores), the workers nxpack_worker (engine/peanuts/pack_worker, unpacked with the Python home) run
@@ -1657,7 +1693,7 @@ public final class PackService extends Service {
 
     /** The profile's selected shader keys (ShaderLibs.selection), null when it has no selected set (or the engine is simulated: no repository) */
     private List<String> selection(Job j) throws IOException {
-        if (engine.simulated()) return null;
+        if (engine.simulated() || j.tryAnyway()) return null;
         return ShaderLibs.selection(new File(PackNative.repo(), "games/" + j.titleId()));
     }
 

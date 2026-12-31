@@ -588,6 +588,83 @@ public final class PnkDraftBuilder {
         return true;
     }
 
+    private static final java.util.Set<String> TRY_ANYWAY_SKIP_FILES = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "shader_map.tsv", "shader_pairs.tsv", "shader_facts.tsv", "pso_pairs.tsv",
+                    "vk_delta.tsv", "shader_seen.tsv", "shader_optional.tsv"));
+
+    /**
+     * Builds a temporary profile overlay directory (`<overlayRoot>/<titleId>`) for a `Try anyway`
+     * build on an untested game version whose split `shader_map.tsv` differs from the installed
+     * profile's map. Copies the profile's non-shader files (`game.tsv`, `dual_want.tsv`, `cheats/`,
+     * etc.) without mutating `gameProfileDir`, skips mismatched profile shader tables/manifests,
+     * and overlays the freshly extracted `split/` shader tables (`shader_map.tsv`,
+     * `shader_facts.tsv`, `shader_pairs.tsv`, `pso_pairs.tsv`).
+     *
+     * Returns the overlay directory (`<overlayRoot>/<titleId>`) when created, or `null` if
+     * `splitDir` lacks a non-provisional `shader_map.tsv` or `gameProfileDir` lacks `game.tsv`.
+     */
+    public static File prepareTryAnywayProfile(File splitDir, File gameProfileDir, File overlayRoot, String titleId) throws IOException {
+        if (splitDir == null || gameProfileDir == null || overlayRoot == null || titleId == null || titleId.isEmpty()) return null;
+        File splitMap = new File(splitDir, "shader_map.tsv");
+        File gameTsv = new File(gameProfileDir, "game.tsv");
+        if (!splitMap.isFile() || isProvisionalShaderMap(splitMap) || !gameTsv.isFile()) return null;
+
+        File dst = new File(overlayRoot, titleId);
+        File tmp = new File(overlayRoot, titleId + ".tmp");
+        deleteTreeQuietly(tmp);
+        if (!tmp.mkdirs() && !tmp.isDirectory()) throw new IOException("mkdirs failed: " + tmp);
+
+        copyProfileTree(gameProfileDir, tmp, true);
+
+        String[] splitTables = new String[] {"shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv"};
+        for (String name : splitTables) {
+            File src = new File(splitDir, name);
+            if (src.isFile()) {
+                Files.copy(src.toPath(), new File(tmp, name).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        File dstPairs = new File(tmp, "shader_pairs.tsv");
+        if (!dstPairs.isFile()) {
+            Files.write(dstPairs.toPath(), new byte[0]);
+        }
+
+        deleteTreeQuietly(dst);
+        if (!tmp.renameTo(dst)) {
+            if (!dst.mkdirs() && !dst.isDirectory()) throw new IOException("mkdirs failed: " + dst);
+            copyProfileTree(tmp, dst, false);
+            deleteTreeQuietly(tmp);
+        }
+        return dst;
+    }
+
+    private static void copyProfileTree(File srcDir, File dstDir, boolean skipTopShaderFiles) throws IOException {
+        File[] children = srcDir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            String name = child.getName();
+            if (skipTopShaderFiles && TRY_ANYWAY_SKIP_FILES.contains(name)) continue;
+            File target = new File(dstDir, name);
+            if (child.isDirectory()) {
+                if (!target.mkdirs() && !target.isDirectory()) throw new IOException("mkdirs failed: " + target);
+                copyProfileTree(child, target, false);
+            } else if (child.isFile()) {
+                Files.copy(child.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    private static void deleteTreeQuietly(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) deleteTreeQuietly(c);
+            }
+        }
+        f.delete();
+    }
+
     /**
      * Reads the `# graphics: <gl|vulkan> (no NVN shaders)` header written by `packer/shader_split.py`
      * when a pure-OpenGL or pure-Vulkan game has zero NVN shaders. Returns `"OpenGL"`, `"Vulkan"`, or `null`.
