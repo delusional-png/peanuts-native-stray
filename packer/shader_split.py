@@ -5567,6 +5567,10 @@ def main():
 def ooz_check(out, paths, mains):
     """None when the tables of a split whose Oodle streams the ooz worker decoded are the profile's (profile_differs: byte for byte, but for the keys
     shader_optional.tsv or the other listed versions give to another build), else why not"""
+    import ooz_split
+    if ooz_split.allow_unverified():
+        print('split: decoded with the ooz worker (untested/provisional build — profile map match skipped)', flush=True)
+        return None
     if not os.path.isfile(GAME.table('shader_map.tsv')): return 'the profile has no shader_map.tsv'
     why = profile_differs(out, paths[3], paths[4], single_shader_version(mains))
     if why: return f'it {why}'

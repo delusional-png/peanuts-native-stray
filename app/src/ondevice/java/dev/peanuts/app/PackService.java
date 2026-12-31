@@ -1490,6 +1490,14 @@ public final class PackService extends Service {
         // Empty without the library in the APK or without the worker; env.txt DM_OODLE_OOZ_LIB= (empty) forces the game's own decoder
         String ooz = pyLib == null ? null : ((dalvik.system.BaseDexClassLoader) getClassLoader()).findLibrary("unoodle");
         PackEngine.setenv("DM_OODLE_OOZ_LIB", ooz == null ? "" : "libunoodle.so");
+        boolean oozUnverified = j.tryAnyway();
+        if (!oozUnverified) {
+            try {
+                oozUnverified = dev.peanuts.build.PnkDraftBuilder.isProvisionalShaderMap(
+                        new File(PackNative.repo(), "games/" + j.titleId() + "/shader_map.tsv"));
+            } catch (IOException ignored) {}
+        }
+        PackEngine.setenv("DM_OODLE_OOZ_ALLOW_UNVERIFIED", oozUnverified ? "1" : "0");
         // direct NSP/XCI RomFS (engine/peanuts/nsp_romfs.py via libnximport.so + prod.keys)
         String nxImp = pyLib == null ? null : ((dalvik.system.BaseDexClassLoader) getClassLoader()).findLibrary("nximport");
         PackEngine.setenv("DM_NXIMPORT_LIB", nxImp == null ? "" : "libnximport.so");

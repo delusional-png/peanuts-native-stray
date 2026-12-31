@@ -212,6 +212,21 @@ class Fallback(Env):
         self.assertEqual(len(calls), 1); self.assertEqual(saved, ['ooz'])
         self.assertIn('ooz_split_checked(ooz, g, tmp, ver)', (REPO / 'scripts/pack_android.py').read_text(encoding='utf-8'))
 
+    def test_allow_unverified_keeps_ooz_on_untested_and_still_falls_back_on_error(self):
+        """DM_OODLE_OOZ_ALLOW_UNVERIFIED=1 skips profile map diff for untested/provisional builds, but still falls back on decoder errors"""
+        import ooz_split
+        os.environ['DM_OODLE_OOZ_ALLOW_UNVERIFIED'] = '1'
+        try:
+            self.assertTrue(ooz_split.begin(str(self.tmp / 'missing_shader_map.tsv'), []))
+            ooz_split.end()
+            calls, saved = self.run_main(['ooz'], differs=lambda out: 'made a shader_map.tsv that differs')
+            self.assertEqual(len(calls), 1); self.assertEqual(calls[0][1], 'ooz'); self.assertEqual(saved, ['ooz'])
+            self.assertFalse((self.tmp / 'reuse/ooz.refused').exists())
+            calls, saved = self.run_main([ValueError('bad stream'), 'game'])
+            self.assertEqual(len(calls), 2); self.assertEqual(saved, ['game'])
+        finally:
+            os.environ.pop('DM_OODLE_OOZ_ALLOW_UNVERIFIED', None)
+
 
 class Phone(unittest.TestCase):
     """The phone's wiring, from the sources"""

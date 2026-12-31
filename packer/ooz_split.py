@@ -72,9 +72,14 @@ def _refused_file():
     return os.path.join(d, 'ooz.refused') if d and os.environ.get('PN_REUSE') != '0' else None
 
 
+def allow_unverified():
+    """Whether ooz output may be kept without a matching profile shader_map.tsv (untested 'Try anyway' versions and provisional PNK drafts)"""
+    return os.environ.get('DM_OODLE_OOZ_ALLOW_UNVERIFIED') == '1'
+
+
 def _identity(profile_map, mains):
-    """What a refusal is remembered for: the worker, the app's commit, the profile's map and the game's code"""
-    h = hashlib.sha256(repr((argv() and argv()[-1], os.environ.get('DM_PACKER_COMMIT'))).encode())
+    """What a refusal is remembered for: the worker, the app's commit, the unverified policy, the profile's map and the game's code"""
+    h = hashlib.sha256(repr((argv() and argv()[-1], os.environ.get('DM_PACKER_COMMIT'), allow_unverified())).encode())
     for p in [profile_map] + list(mains):
         try:
             with open(p, 'rb') as f: h.update(hashlib.sha256(f.read()).digest())
@@ -83,11 +88,11 @@ def _identity(profile_map, mains):
 
 
 def begin(profile_map, mains, resume=None):
-    """Sets up the split's environment; → True when the ooz worker may decode. A profile without shader_map.tsv has nothing to check ooz against: game decoder"""
+    """Sets up the split's environment; → True when the ooz worker may decode. A profile without shader_map.tsv has nothing to check ooz against unless DM_OODLE_OOZ_ALLOW_UNVERIFIED=1"""
     global _RUN
     clear()
     if argv() is None: return False
-    if not os.path.isfile(profile_map):
+    if not os.path.isfile(profile_map) and not allow_unverified():
         print(f'split: the profile has no shader_map.tsv to check the ooz decoder against: Oodle streams go to the game\'s own decoder', flush=True)
         os.environ['DM_SPLIT_DECODER_OFF'] = '1'; return False
     rf = _refused_file()
