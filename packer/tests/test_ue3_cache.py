@@ -135,5 +135,28 @@ class Ue3CacheTests(unittest.TestCase):
         self.assertEqual(ssr_ue3._extract_lz4_nvn_direct(shader_split, d, '/GlobalShaderCache-Switch.bin', offs), got)
 
 
+    def test_media_head_skip_and_non_media_pass(self):
+        for head in (b'KB2i' + b'\0' * 12, b'BIKi' + b'\0' * 12, b'CRID' + b'\0' * 12, b'BKHD' + b'\0' * 12,
+                     b'RIFF\x10\x00\x00\x00WAVE\0\0\0\0', b'OggS' + b'\0' * 12, b'fLaC' + b'\0' * 12,
+                     b'\x1a\x45\xdf\xa3' + b'\0' * 12, b'\x00\x00\x00\x18ftypisom\0\0\0\0', b'FSTM' + b'\0' * 12):
+            self.assertTrue(shader_split._is_media_head(head), head)
+        for head in (b'BMSG' + b'\0' * 12, bytes.fromhex('c1832a9e') + b'\0' * 12, b'UnityFS\0' + b'\0' * 8,
+                     b'BNSH\0\0\0\0' + b'\0' * 8, b'SARC' + b'\0' * 12, b'RIFF\x10\x00\x00\x00DATA\0\0\0\0'):
+            self.assertFalse(shader_split._is_media_head(head), head)
+
+    def test_lz4_cs_regex_matches_valid_and_skips_noise(self):
+        import lz4.block
+        from formats import ssr_ue3
+        code = shader_split.CS_MAGIC + bytes(0x100 - 4)
+        ctl = shader_split.CTL_MAGIC + bytes(0x20 - 4) + struct.pack('<I', 0x880) + bytes(0x704 - 0x24) + struct.pack('<I', len(code)) + bytes(0x880 - 0x708)
+        comp = lz4.block.compress(code + ctl, store_size=False)
+        hdr = b'\x0c\x05' + struct.pack('<IHIH', len(comp) + 8, len(code), len(ctl), 0)
+        blob = b'\x0c\x05\xff\xff\xff\xff\x01\x02\x03\x04\x05\x06\x07\x08' + hdr + comp
+        self.assertEqual(len(list(ssr_ue3._LZ4_CS_RE.finditer(blob))), 1)
+        m = next(ssr_ue3._LZ4_CS_RE.finditer(blob))
+        rec = ssr_ue3._decode_lz4_cs_at(shader_split, blob, '/GlobalShaderCache-Switch.bin', m.start())
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec[1], 'cs')
+
 if __name__ == '__main__':
     unittest.main()

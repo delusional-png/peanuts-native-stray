@@ -1,12 +1,14 @@
 # An Unreal Engine 3 global shader cache (BMSG) or package (ue3_body, ue3_shaders: Batman: Arkham Knight;
 # LZ4-compressed NVN [code][ctl] records: Outlast 2).
 # A reader of shader_split.py: shader_readers.py has the contract and the order
+import re
 import struct
 
 MAGICS = ((0, b'BMSG'), (0, bytes.fromhex('c1832a9e')))
 JOB = None
 
 _ZERO44 = b'\x00' * 44
+_LZ4_CS_RE = re.compile(rb'\x0c\x05..[\x00-\x04]\x00\x00[\x01-\xf0]..[\x00\x01]\x00\x00\x00', re.DOTALL)
 
 
 def _lz4_decode_nvn_record(src, start, gfx_m, cs_m, ctl_m, max_out=0x40000):
@@ -208,13 +210,10 @@ def _extract_lz4_nvn(ss, d, label):
         rec = _decode_at_hit(ss, d, label, hit, is_cs)
         if rec is not None:
             out.append(rec)
-    cs_tag = b'\x0c\x05'
-    pos = d.find(cs_tag, 0)
-    while pos >= 0:
-        rec = _decode_lz4_cs_at(ss, d, label, pos)
+    for m in _LZ4_CS_RE.finditer(d):
+        rec = _decode_lz4_cs_at(ss, d, label, m.start())
         if rec is not None:
             out.append(rec)
-        pos = d.find(cs_tag, pos + 2)
     return out
 
 
@@ -248,7 +247,7 @@ def scan(ss, path, rel, head, args, found, trees):
         try: body = ss.ue3_body(d, '/' + rel)
         except (SystemExit, Exception): body = d
     res = ss.ue3_shaders(body, '/' + rel)
-    if not res and (ss.GFX_MAGIC in body or ss.CS_MAGIC in body or b'\x0c\x05' in body):
+    if not res and (ss.GFX_MAGIC in body or ss.CS_MAGIC in body or _LZ4_CS_RE.search(body)):
         res = _extract_lz4_nvn(ss, body, '/' + rel)
     found += res
     return rel, ss.uniq_keys(found), ss.var_pairs(found), trees

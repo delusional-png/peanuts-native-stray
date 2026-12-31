@@ -4757,11 +4757,22 @@ class _Split:
         except KeyError: raise AttributeError(name) from None
 _SS = _Split()
 
+def _is_media_head(head):
+    """True for pure video/audio container magics that never hold NVN shaders (skips reading huge movies/audio into RAM under LARGE_LOCK)."""
+    if len(head) < 12: return False
+    h4 = head[:4]
+    if head[:3] in (b'BIK', b'KB2') and 0x20 <= head[3] <= 0x7e: return True   # Bink 1 / Bink 2 video (.bik / .bk2)
+    if h4 in (b'CRID', b'BKHD', b'OggS', b'fLaC', b'\x1a\x45\xdf\xa3', b'FSTM', b'BWAV', b'FWAV', b'FSAR', b'CSTM'): return True
+    if h4 == b'RIFF' and head[8:12] in (b'WAVE', b'AVI ', b'WEBP', b'XWMA'): return True
+    if head[:3] == b'\x00\x00\x00' and 16 <= head[3] <= 64 and head[4:8] == b'ftyp': return True   # MP4 / M4A / MOV
+    return False
+
 def scan_file_in(args):
     path, rel = args[:2]
     stem, ext = os.path.splitext(path)
     if ext in ('.data', '.patch', '.debug', '.nxpc') and os.path.exists(stem + '.dict'): return rel, {}, set(), {}   # read through its Next Level Games index (nlg_shaders)
     with open(path, 'rb') as f: head = f.read(16)
+    if _is_media_head(head): return rel, {}, set(), {}
     found = Shaders(); trees = {}
     # the archive and container readers, by their magics: shader_readers.py (one ssr_<name>.py each), in the order they had here
     if len(args) > 2 and args[2][0] == TTARCH2:   # chunks of a Telltale .ttarch2 (ttarch2_jobs)
