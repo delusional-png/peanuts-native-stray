@@ -84,6 +84,7 @@ static void host_now(int64_t *user, int64_t *user_ns, uint8_t *tp) {
     if (tp) { memcpy(tp, &st, 8); memcpy(tp + 8, STEADY_SOURCE, 16); }
 }
 static int64_t user_now(void) { int64_t s; host_now(&s, NULL, NULL); return s; }
+int64_t hle_time_user_now(void) { return user_now(); }
 
 HLE_FORCE("_ZN2nn4time10InitializeEv", "connect to the time service; clocks come from the host system time instead", Result, h_time_Initialize, void) { return RES_OK; }
 HLE_FORCE("_ZN2nn4time13IsInitializedEv", "the time service is taken over, always initialized", int, h_time_IsInitialized, void) { return 1; }

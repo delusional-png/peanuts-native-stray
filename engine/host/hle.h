@@ -18,6 +18,7 @@ void *objmap_get(const void *guest);
 void objmap_put(const void *guest, void *host);
 void *objmap_del(const void *guest);
 uint64_t now_ns(void);
+int64_t hle_time_user_now(void);
 // A blocking native HLE wait releases the guest core. Enter with 1 before waiting
 // and balance with 0 without holding the condition mutex: a thread paused while
 // waiting on the big stack parks inside dm_thread_native_wait(0) until resumed.   //

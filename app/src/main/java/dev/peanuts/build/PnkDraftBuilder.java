@@ -502,13 +502,25 @@ public final class PnkDraftBuilder {
             game.append("baseline\t").append(spec.baseline).append('\n');
         }
         game.append("romfs_marker\t").append(spec.romfsMarker).append('\n');
+        boolean isMk11 = "0100F2200C984000".equalsIgnoreCase(spec.titleId);
         game.append("mem_reserve\t0x100000000\n");
         game.append("mem_alias\t0x10000000\n");
         game.append("mem_stack\t0x10000000\n");
         game.append("app_pool\t0xCD500000\n");
-        game.append("sys_resource\t0x2000000\n");
-        game.append("address_space\t39\n");
+        game.append("sys_resource\t").append(isMk11 ? "0x0" : "0x2000000").append('\n');
+        game.append("address_space\t").append(isMk11 ? "36" : "39").append('\n');
+        if (isMk11) {
+            game.append("depth_mode\tzero\n");
+            game.append("mem_map_limit\ttrue\n");
+        }
         game.append("mem_used\t0x").append(Long.toHexString(spec.memUsedBytes).toUpperCase(Locale.ROOT)).append('\n');
+        if (isMk11) {
+            game.append("option\tDM_NET_CLOCK\tOffline network clock\tAnswers network clock queries from the device clock so offline startup does not stall. Restart the game to apply.\trestart\n");
+            game.append("option\tDM_VK_IMG_UPGRADE_HELD\tHeld texture storage upgrade\tAllows compute shaders to write held display textures without flickering. Restart the game to apply.\trestart\n");
+            game.append("recommend\tany\tpso_async=off\n");
+            game.append("recommend\tany\toption.DM_NET_CLOCK=on\n");
+            game.append("recommend\tany\toption.DM_VK_IMG_UPGRADE_HELD=on\n");
+        }
         game.append("build\t").append(spec.buildTag)
                 .append('\t').append(spec.displayVersion)
                 .append("\tmain=").append(spec.mainBuildId);
