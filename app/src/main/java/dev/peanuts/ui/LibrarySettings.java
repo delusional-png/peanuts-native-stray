@@ -19,6 +19,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -402,6 +403,14 @@ public final class LibrarySettings {
 
     static void pickFile(Activity a, int request, String title) { pickFile(a, request, title, "*/*"); }
 
+    static void pickMultipleFiles(Activity a, int request, String title) {
+        Toasts.makeText(a, title, Toast.LENGTH_LONG).show();
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
+        a.startActivityForResult(i, request);
+    }
+
     private static final String[] ZIP_TYPES = {"application/zip", "application/x-zip-compressed", "application/x-zip", "multipart/x-zip", "application/octet-stream"};
 
     static void pickFile(Activity a, int request, String title, String mime) {
@@ -461,7 +470,32 @@ public final class LibrarySettings {
             return true;
         }
         if (request < REQ_KEYS || request > REQ_MOD_ZIP) return false;
-        if (result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
+        if (result != Activity.RESULT_OK || data == null) return true;
+        if (request == REQ_SHEET_DLC) {
+            List<File> files = new ArrayList<>();
+            int unresolvable = 0;
+            android.content.ClipData clip = data.getClipData();
+            if (clip != null && clip.getItemCount() > 0) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri cu = clip.getItemAt(i).getUri();
+                    String cp = cu == null ? null : Upstream.documentToPath(cu);
+                    if (cp != null && new File(cp).isFile()) files.add(new File(cp));
+                    else unresolvable++;
+                }
+            } else if (data.getData() != null) {
+                String cp = Upstream.documentToPath(data.getData());
+                if (cp != null && new File(cp).isFile()) files.add(new File(cp));
+                else unresolvable++;
+            }
+            if (files.isEmpty()) {
+                if (unresolvable > 0) error(a, "Pick the file from the phone's storage (not Recent or a cloud provider), so the app can open it by its path.");
+                return true;
+            }
+            if (unresolvable > 0) Toasts.makeText(a, unresolvable + " file" + (unresolvable == 1 ? "" : "s") + " skipped (pick from device storage, not Recent/cloud).", Toast.LENGTH_LONG).show();
+            if (GameSheet.current != null) GameSheet.current.pickedDlcFiles(files);
+            return true;
+        }
+        if (data.getData() == null) return true;
         Uri u = data.getData();
         if (request == REQ_KEYS) { copyKeys(a, u); return true; }
         if (request == REQ_FIRMWARE_ZIP) { pickedFirmwareZip(a, u); return true; }

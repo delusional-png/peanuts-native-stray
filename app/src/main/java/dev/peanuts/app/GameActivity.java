@@ -1075,7 +1075,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             File temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));   // save is chosen above
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so
             // every link failed there and no game saw its DLC (peanuts-docs/reference/packing.md "DLC links in shared storage"). Their targets stay where they are
-            File aoc = aocLinks(mkdirs(new File(getFilesDir(), "aoc/" + id)), game, pack, nupFd);
+            File aoc = aocLinks(mkdirs(new File(getFilesDir(), "aoc/" + id)), saveId, game, pack, nupFd);
             Pack.removeDir(new File(files, "aoc/" + id));   // the folder earlier builds used (empty, or links on a device that took them)
             log = new File(LogProvider.dir(this), id + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
             pruneLogs(id);
@@ -1092,11 +1092,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (why != null) throw new IOException(why);
                 env.add("DM_GUEST_VULKAN=" + id);
             }
-            // direct NSP/XCI runtime launch needs DM_NX_KEYS (prod.keys in app files)
+            // direct NSP/XCI runtime launch (or hot-swapped encrypted .nsp/.xci DLC) needs DM_NX_KEYS (prod.keys in app files)
             if (romfs.startsWith("nsp:") || dev.peanuts.build.NspDirect.isDirect(game)) {
                 File nxKeys = dev.peanuts.PeanutsPrefs.keysFile(this);
                 if (!nxKeys.isFile() || nxKeys.length() == 0) throw new IOException("prod.keys is missing: add your keys in Settings › Console before launching a direct NSP/XCI game.");
                 env.add("DM_NX_KEYS=" + nxKeys.getPath());
+            } else if (dev.peanuts.build.HotDlc.hasNspLink(aocMap)) {
+                File nxKeys = dev.peanuts.PeanutsPrefs.keysFile(this);
+                if (nxKeys.isFile() && nxKeys.length() > 0) env.add("DM_NX_KEYS=" + nxKeys.getPath());
+                else aocProblems.add("[RED] [nxlaunch] DLC: prod.keys is missing (needed to read encrypted .nsp/.xci DLC files directly)");
             }
 
             env.add(0, "NX_BUILD_TAG=" + Prefs.buildTag(this) + " \u00b7 signer " + Prefs.signerId(this));   // nxlaunch.c writes it as the log's first line; the signer says which key signed the APK (Signer)
@@ -1544,9 +1548,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * A link that cannot be made, or a pack.tsv aoc row whose DLC the game's folder or .nup has not got (Pack.aocLinks skipped), is a [RED] line in the run's
      * log (aocProblems): the game runs without that DLC
      */
-    private File aocLinks(File dir, File game, Pack pack, int nupFd) {
+    private File aocLinks(File dir, String id, File game, Pack pack, int nupFd) {
         List<String> skipped = new ArrayList<>();
         Map<String, String> links = pack.aocLinks(game, skipped);
+        List<dev.peanuts.build.HotDlc.Entry> hot = dev.peanuts.build.HotDlc.read(dev.peanuts.build.HotDlc.dir(getFilesDir(), id));
+        List<String> skipIds = dev.peanuts.PeanutsPrefs.skipDlc(this, id);
+        links = dev.peanuts.build.HotDlc.apply(links, hot, skipIds, id, skipped);
         for (String p : skipped) aocProblems.add("[RED] [nxlaunch] DLC: " + p);
         for (String p : Pack.makeAocLinks(dir, links, t -> nupFd >= 0 ? PickedPath.forHost(t, game, nupFd) : t, (target, path) -> {
             try { Os.symlink(target, path); } catch (ErrnoException e) { throw new IOException(android.system.OsConstants.errnoName(e.errno) + " (" + e.getMessage() + ")"); }

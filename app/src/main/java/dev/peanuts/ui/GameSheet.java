@@ -829,7 +829,12 @@ public final class GameSheet {
             n.setSingleLine(true);
             n.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             r.addView(n, PUi.weight());
-            Button rm = PUi.button(a, "Remove", PUi.Kind.QUIET, Haptics.on(Haptics.Word.TICK, v -> { extraDlc.remove(f); saveDlc(); refresh(); }));
+            Button rm = PUi.button(a, "Remove", PUi.Kind.QUIET, Haptics.on(Haptics.Word.TICK, v -> {
+                extraDlc.remove(f);
+                dev.peanuts.build.HotDlc.removeBySource(dev.peanuts.build.HotDlc.dir(a.getFilesDir(), titleId), f);
+                saveDlc();
+                refresh();
+            }));
             rm.setContentDescription("Remove " + f.getName());
             rm.setEnabled(!building);
             r.addView(rm, PUi.wrap());
@@ -895,12 +900,9 @@ public final class GameSheet {
         return want != FileChoice.ANY && want != inside(t);
     }
 
-    /** The same, or it holds DLC the player left out. Build then imports again first, with its question; what cannot ask (Build all, the control interface) leaves
-     *  the game out */
+    /** Whether the .nup holds another update than the player chose (DLC toggles are hot-swapped at launch without re-importing) */
     static boolean differs(Activity a, LibraryScanner.Title t) {
         if (t.base == null || !t.base.canReimport()) return false;
-        FileChoice c = choice(a, t);
-        for (LibraryScanner.Source d : t.dlcs) if (!d.needsImport() && !c.dlc(d.titleId)) return true;
         return updateDiffers(a, t);
     }
 
@@ -911,7 +913,7 @@ public final class GameSheet {
     }
 
     private void pickUpdateFile() { LibrarySettings.pickFile(a, REQ_UPDATE, "Pick the update (.nsp, .nsz, .xci or .xcz)"); }
-    private void pickDlcFile() { LibrarySettings.pickFile(a, REQ_DLC, "Pick a DLC (.nsp, .nsz, .xci or .xcz)"); }
+    private void pickDlcFile() { LibrarySettings.pickMultipleFiles(a, REQ_DLC, "Pick one or more DLC files (.nsp, .nsz, .xci or .xcz)"); }
 
     /** Which update goes in: each one found with whether this app knows it, none, or a file; the file picker at once when none was found */
     private void chooseUpdate() {
@@ -955,10 +957,23 @@ public final class GameSheet {
         new Sheet(a).setTitle("DLC that goes in").setMultiChoiceItems(labels, in, (d, w, on) -> in[w] = on)
                 .setPositiveButton("Done", (d, w) -> {
                     List<String> out = new ArrayList<>(c.without);   // one not found now stays left out
-                    for (int i = 0; i < in.length; i++) { out.remove(all.get(i).titleId.toUpperCase(Locale.ROOT)); if (!in[i]) out.add(all.get(i).titleId); }
+                    List<dev.peanuts.build.HotDlc.Entry> hotAdd = new ArrayList<>();
+                    for (int i = 0; i < in.length; i++) {
+                        LibraryScanner.Source s = all.get(i);
+                        out.remove(s.titleId.toUpperCase(Locale.ROOT));
+                        if (!in[i]) {
+                            out.add(s.titleId);
+                        } else if (s.needsImport() && s.file != null && s.file.isFile() && !dev.peanuts.build.Compressed.is(s.file)) {
+                            int idx = dev.peanuts.build.HotDlc.indexOf(s.titleId, titleId);
+                            if (idx > 0) hotAdd.add(new dev.peanuts.build.HotDlc.Entry(idx, s.titleId, dev.peanuts.build.HotDlc.KIND_NSP, s.file, s.file));
+                        }
+                    }
                     PeanutsPrefs.skipDlc(a, titleId, out);
+                    if (!hotAdd.isEmpty()) {
+                        try { dev.peanuts.build.HotDlc.upsert(dev.peanuts.build.HotDlc.dir(a.getFilesDir(), titleId), hotAdd); } catch (java.io.IOException ignored) {}
+                    }
                     choiceChanged();
-                }).setNeutralButton("Add a file…", (d, w) -> pickDlcFile()).setNegativeButton("Cancel", null).show();
+                }).setNeutralButton("Add files…", (d, w) -> pickDlcFile()).setNegativeButton("Cancel", null).show();
     }
 
     /** A choice of what goes in: the page, and the cover's mark of whether this app knows the version */
@@ -1594,34 +1609,59 @@ public final class GameSheet {
                 return;
             }
         } else if (request == REQ_DLC) {
-            if (!dev.peanuts.build.BuildRequest.isDlcFile(f)) {
-                Toasts.makeText(a, "Choose a DLC file (.nsp, .nsz, .xci or .xcz). Unsupported file: " + f.getName(), Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (extraDlc.contains(f)) { refresh(); return; }
-            boolean knownDlc = false;
-            for (LibraryScanner.Source d : title.dlcs) if (d.file.equals(f)) { knownDlc = true; break; }
-            if (knownDlc) {
-                extraDlc.add(f);
-                saveDlc();
-                choiceChanged();
-                return;
-            }
-            // a DLC file outside the scanned folders: read its headers off the main thread so wrong-title or non-DLC files are refused immediately
-            probingDlc++;
-            new Thread(() -> {
+            pickedDlcFiles(java.util.Collections.singletonList(f));
+            return;
+        }
+        refresh();
+    }
+
+    /** Batch-adds one or more DLC files picked by the user and registers them for hot-swap mounting (no base NSP or full rebuild needed). */
+    void pickedDlcFiles(List<File> files) {
+        if (files == null || files.isEmpty()) return;
+        List<File> toCheck = new ArrayList<>();
+        List<String> badExt = new ArrayList<>();
+        for (File f : files) {
+            if (f == null || !f.isFile()) continue;
+            if (!dev.peanuts.build.BuildRequest.isDlcFile(f)) { badExt.add(f.getName()); continue; }
+            if (!toCheck.contains(f)) toCheck.add(f);
+        }
+        if (toCheck.isEmpty()) {
+            if (!badExt.isEmpty()) Toasts.makeText(a, "Choose DLC files (.nsp, .nsz, .xci or .xcz). Unsupported: " + String.join(", ", badExt), Toast.LENGTH_LONG).show();
+            refresh();
+            return;
+        }
+        boolean hasCompressed = false;
+        for (File f : toCheck) if (dev.peanuts.build.Compressed.is(f)) { hasCompressed = true; break; }
+        if (toCheck.size() > 1 || hasCompressed) {
+            Toasts.makeText(a, hasCompressed ? "Adding " + toCheck.size() + " DLC file" + (toCheck.size() == 1 ? "" : "s") + " (unpacking compressed DLC)…"
+                    : "Adding " + toCheck.size() + " DLC files…", Toast.LENGTH_SHORT).show();
+        }
+        probingDlc += toCheck.size();
+        refresh();
+        final File hotDir = dev.peanuts.build.HotDlc.dir(a.getFilesDir(), titleId);
+        final File prodKeys = PeanutsPrefs.keysFile(a);
+        new Thread(() -> {
+            LibraryScanner scanner = new LibraryScanner(a);
+            List<File> accepted = new ArrayList<>();
+            List<dev.peanuts.build.HotDlc.Entry> hotEntries = new ArrayList<>();
+            List<String> refused = new ArrayList<>();
+            if (!badExt.isEmpty()) refused.add("Unsupported file" + (badExt.size() == 1 ? "" : "s") + ": " + String.join(", ", badExt));
+            for (File f : toCheck) {
                 List<LibraryScanner.Source> probed;
                 try {
-                    probed = new LibraryScanner(a).probe(f);
+                    probed = scanner.probe(f);
                 } catch (RuntimeException e) {
                     probed = java.util.Collections.emptyList();
                 }
                 List<String> dlcsOf = new ArrayList<>();
+                List<String> matchedIds = new ArrayList<>();
                 boolean hasBase = false, hasUpdate = false;
                 for (LibraryScanner.Source s : probed) {
-                    if (s.size < 0) continue;   // not read (no keys, a damaged file): only guessed from the title ID in its name, often the game's own. The build says what is wrong
-                    if (s.kind == LibraryScanner.DLC) dlcsOf.add(s.appId);
-                    else if (s.kind == LibraryScanner.BASE) hasBase = true;
+                    if (s.size < 0) continue;
+                    if (s.kind == LibraryScanner.DLC) {
+                        dlcsOf.add(s.appId);
+                        if (titleId.equalsIgnoreCase(s.appId) && !matchedIds.contains(s.titleId)) matchedIds.add(s.titleId);
+                    } else if (s.kind == LibraryScanner.BASE) hasBase = true;
                     else if (s.kind == LibraryScanner.UPDATE) hasUpdate = true;
                 }
                 String wrong = FileChoice.otherGamesDlc(f.getName(), name, titleId, dlcsOf);
@@ -1629,23 +1669,61 @@ public final class GameSheet {
                     String actual = hasBase && hasUpdate ? "a base game and update" : hasBase ? "a base game" : hasUpdate ? "an update" : null;
                     wrong = FileChoice.notDlcFile(f.getName(), actual, name + " (" + titleId + ")");
                 }
-                String refuse = wrong;
-                a.runOnUiThread(() -> {
-                    probingDlc = Math.max(0, probingDlc - 1);
-                    if (refuse != null) {
-                        choiceChanged();
-                        if (a.isFinishing() || a.isDestroyed()) return;
-                        Haptics.play(a.getWindow().getDecorView(), Haptics.Word.REJECT);
-                        new Sheet(a).setTitle("DLC").setMessage(refuse).setPositiveButton("OK", null).show();
-                        return;
+                if (wrong != null) {
+                    refused.add(wrong);
+                    continue;
+                }
+                // Register hot-swap entries for every matching add-on inside this file
+                if (!matchedIds.isEmpty()) {
+                    if (dev.peanuts.build.Compressed.is(f)) {
+                        // Never unpack a combined base/update compressed dump into a sidecar .nup (could be multi-GB)
+                        if (!hasBase && !hasUpdate) {
+                            int firstIdx = dev.peanuts.build.HotDlc.indexOf(matchedIds.get(0), titleId);
+                            if (firstIdx > 0) {
+                                File sidecar = dev.peanuts.build.HotDlc.sidecarNup(hotDir, firstIdx, matchedIds.get(0));
+                                String err = dev.peanuts.build.HotDlcImporter.unpackToSidecarNup(prodKeys, f, sidecar, titleId);
+                                if (err != null) {
+                                    refused.add(f.getName() + ": " + err);
+                                    continue;
+                                }
+                                for (String dlcTid : matchedIds) {
+                                    int idx = dev.peanuts.build.HotDlc.indexOf(dlcTid, titleId);
+                                    if (idx > 0) hotEntries.add(new dev.peanuts.build.HotDlc.Entry(idx, dlcTid, dev.peanuts.build.HotDlc.KIND_NUP, sidecar, f));
+                                }
+                            }
+                        }
+                    } else {
+                        for (String dlcTid : matchedIds) {
+                            int idx = dev.peanuts.build.HotDlc.indexOf(dlcTid, titleId);
+                            if (idx > 0) hotEntries.add(new dev.peanuts.build.HotDlc.Entry(idx, dlcTid, dev.peanuts.build.HotDlc.KIND_NSP, f, f));
+                        }
                     }
-                    if (!extraDlc.contains(f)) extraDlc.add(f);
-                    saveDlc();
-                    choiceChanged();
-                });
-            }, "peanuts-probe-dlc").start();
-        }
-        refresh();
+                }
+                accepted.add(f);
+            }
+            if (!hotEntries.isEmpty()) {
+                try { dev.peanuts.build.HotDlc.upsert(hotDir, hotEntries); } catch (java.io.IOException ignored) {}
+            }
+            final int addedCount = accepted.size();
+            final int hotCount = hotEntries.size();
+            a.runOnUiThread(() -> {
+                probingDlc = Math.max(0, probingDlc - toCheck.size());
+                for (File f : accepted) if (!extraDlc.contains(f)) extraDlc.add(f);
+                if (!accepted.isEmpty()) saveDlc();
+                choiceChanged();
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (addedCount > 0) {
+                    String readyHint = title.status == LibraryScanner.Status.READY && hotCount > 0 ? " (hot-swappable, ready to play)" : "";
+                    Toasts.makeText(a, "Added " + addedCount + " DLC file" + (addedCount == 1 ? "" : "s") + readyHint, Toast.LENGTH_LONG).show();
+                }
+                if (!refused.isEmpty()) {
+                    Haptics.play(a.getWindow().getDecorView(), Haptics.Word.REJECT);
+                    String msg = refused.size() <= 4 ? String.join("\n\n", refused)
+                            : String.join("\n\n", refused.subList(0, 4)) + "\n\n…and " + (refused.size() - 4) + " more skipped.";
+                    new Sheet(a).setTitle("DLC").setMessage(msg).setPositiveButton("OK", null).show();
+                }
+            });
+        }, "peanuts-probe-dlc").start();
     }
 
     /** The update file the player picked, kept as this game's choice: the file and the version read from it (0, not read: whichever update it holds) */
