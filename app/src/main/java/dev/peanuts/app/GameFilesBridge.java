@@ -15,10 +15,25 @@ import java.util.function.BooleanSupplier;
 public final class GameFilesBridge {
     private GameFilesBridge() {}
 
-    /** The indexes of the add-ons a start of the game has (Pack.aocLinks: what GameActivity links into DM_AOC_DIR), ascending. Reads the dumps: off the UI thread */
+    /** The indexes of the add-ons a start of the game has (Pack.aocLinks + HotDlc: what GameActivity links into DM_AOC_DIR), ascending. Reads the dumps: off the UI thread */
     public static List<Integer> addOns(File game, File packDir) throws IOException {
+        return addOns(null, null, game, packDir);
+    }
+
+    public static List<Integer> addOns(android.content.Context ctx, String titleId, File game, File packDir) throws IOException {
+        Pack p = Pack.read(packDir);
+        java.util.Map<String, String> links = p.aocLinks(game);
+        if (ctx != null && titleId != null && !titleId.isEmpty()) {
+            String appId = SavePick.saveId(titleId, p.application);
+            links = dev.peanuts.build.HotDlc.apply(
+                    links,
+                    dev.peanuts.build.HotDlc.read(dev.peanuts.build.HotDlc.dir(ctx.getFilesDir(), appId)),
+                    dev.peanuts.PeanutsPrefs.skipDlc(ctx, appId),
+                    appId,
+                    null);
+        }
         List<Integer> out = new ArrayList<>();
-        for (String link : Pack.read(packDir).aocLinks(game).keySet()) {   // <index>, <index>.nup or <index>.nsp
+        for (String link : links.keySet()) {   // <index>, <index>.nup or <index>.nsp
             int dot = link.indexOf('.');
             out.add(Integer.parseInt(dot < 0 ? link : link.substring(0, dot)));
         }
