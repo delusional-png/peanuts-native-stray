@@ -151,35 +151,46 @@ public final class HotDlc {
         if (titleDir == null || additions == null || additions.isEmpty()) return;
         Map<Integer, Entry> byIndex = new LinkedHashMap<>();
         for (Entry e : read(titleDir)) byIndex.put(e.index, e);
+        List<File> maybeDelete = new ArrayList<>();
         for (Entry a : additions) {
             if (a == null || a.index < 1 || a.index > MAX_INDEX || a.target == null) continue;
             Entry prev = byIndex.put(a.index, a);
             if (prev != null && KIND_NUP.equals(prev.kind) && !prev.target.equals(a.target) && isInside(prev.target, titleDir)) {
-                prev.target.delete();
+                maybeDelete.add(prev.target);
             }
         }
         write(titleDir, new ArrayList<>(byIndex.values()));
+        deleteUnreferenced(maybeDelete, byIndex.values());
     }
 
-    /** Removes any hot-DLC entries backed by {@code sourceFile} and deletes owned sidecar .nup files. */
+    /** Removes any hot-DLC entries backed by {@code sourceFile} and deletes owned sidecar .nup files no longer referenced. */
     public static void removeBySource(File titleDir, File sourceFile) {
         if (titleDir == null || sourceFile == null) return;
         List<Entry> cur = read(titleDir);
         if (cur.isEmpty()) return;
         String srcPath = sourceFile.getAbsolutePath();
         List<Entry> keep = new ArrayList<>();
+        List<File> maybeDelete = new ArrayList<>();
         boolean changed = false;
         for (Entry e : cur) {
             if (e.source != null && srcPath.equals(e.source.getAbsolutePath())) {
                 changed = true;
-                if (KIND_NUP.equals(e.kind) && isInside(e.target, titleDir)) e.target.delete();
+                if (KIND_NUP.equals(e.kind) && isInside(e.target, titleDir)) maybeDelete.add(e.target);
             } else {
                 keep.add(e);
             }
         }
         if (changed) {
             try { write(titleDir, keep); } catch (IOException ignored) {}
+            deleteUnreferenced(maybeDelete, keep);
         }
+    }
+
+    private static void deleteUnreferenced(List<File> candidates, Collection<Entry> active) {
+        if (candidates.isEmpty()) return;
+        Set<String> inUse = new HashSet<>();
+        for (Entry e : active) if (e != null && e.target != null) inUse.add(e.target.getAbsolutePath());
+        for (File f : candidates) if (f != null && !inUse.contains(f.getAbsolutePath())) f.delete();
     }
 
     /**

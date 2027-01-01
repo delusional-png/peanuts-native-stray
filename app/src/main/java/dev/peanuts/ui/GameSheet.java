@@ -1727,9 +1727,17 @@ public final class GameSheet {
             }
             final int addedCount = accepted.size();
             final int hotCount = hotEntries.size();
+            final List<String> reEnableIds = new ArrayList<>();
+            for (dev.peanuts.build.HotDlc.Entry he : hotEntries) if (!he.titleId.isEmpty()) reEnableIds.add(he.titleId);
             a.runOnUiThread(() -> {
                 probingDlc = Math.max(0, probingDlc - toCheck.size());
                 for (File f : accepted) if (!extraDlc.contains(f)) extraDlc.add(f);
+                if (!reEnableIds.isEmpty()) {
+                    List<String> skippedIds = new ArrayList<>(PeanutsPrefs.skipDlc(a, titleId));
+                    if (skippedIds.removeIf(s -> reEnableIds.contains(s.toUpperCase(Locale.ROOT)))) {
+                        PeanutsPrefs.skipDlc(a, titleId, skippedIds);
+                    }
+                }
                 if (!accepted.isEmpty()) saveDlc();
                 choiceChanged();
                 if (a.isFinishing() || a.isDestroyed()) return;

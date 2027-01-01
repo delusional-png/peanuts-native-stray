@@ -65,13 +65,29 @@ public final class HotDlcJvmTest {
             check(nsp2.getAbsolutePath().equals(toggled.get("2.nsp")), "hot index 2 active");
             check(HotDlc.hasNspLink(toggled), "hasNspLink detects 2.nsp");
 
-            // 5. removeBySource deletes owned sidecar .nup for nsz3, but never deletes user's nsp2
+            // 5. shared sidecar .nup (multi-DLC .nsz): replacing one index keeps sidecar alive for sibling index
+            File nszMulti = new File(tmp, "multi.nsz");
+            File sharedSidecar = HotDlc.sidecarNup(hotDir, 4, "0100ABF008969004");
+            Files.write(nszMulti.toPath(), new byte[] {5});
+            Files.write(sharedSidecar.toPath(), new byte[] {6});
+            HotDlc.upsert(hotDir, Arrays.asList(
+                    new HotDlc.Entry(4, "0100ABF008969004", HotDlc.KIND_NUP, sharedSidecar, nszMulti),
+                    new HotDlc.Entry(5, "0100ABF008969005", HotDlc.KIND_NUP, sharedSidecar, nszMulti)
+            ));
+            HotDlc.upsert(hotDir, Collections.singletonList(
+                    new HotDlc.Entry(4, "0100ABF008969004", HotDlc.KIND_NSP, nsp1, nsp1)
+            ));
+            check(sharedSidecar.exists(), "shared sidecar .nup kept while index 5 still references it");
+            HotDlc.removeBySource(hotDir, nszMulti);
+            check(!sharedSidecar.exists(), "shared sidecar .nup deleted once no entry references it");
+
+            // 6. removeBySource deletes owned sidecar .nup for nsz3, but never deletes user's nsp2
             HotDlc.removeBySource(hotDir, nsz3);
             check(!sidecar3.exists(), "owned sidecar .nup deleted on remove");
             check(nsz3.exists(), "user source .nsz untouched");
             HotDlc.removeBySource(hotDir, nsp2);
             check(nsp2.exists(), "user source .nsp untouched");
-            check(HotDlc.read(hotDir).size() == 1, "1 entry remains after removals");
+            check(HotDlc.read(hotDir).size() == 2, "2 entries remain (index 1 + replaced index 4)");
 
             System.out.println("ok");
         } finally {

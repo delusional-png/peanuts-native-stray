@@ -245,7 +245,7 @@ public final class ModsSection {
         if (home == null || game == null) return;
         new Thread(() -> {
             List<Integer> l;
-            try { l = dev.peanuts.app.GameFilesBridge.addOns(game, pack); }
+            try { l = dev.peanuts.app.GameFilesBridge.addOns(app, titleId, game, pack); }
             catch (IOException | RuntimeException e) { android.util.Log.w("peanuts", "mods: " + titleId + ": the game's add-ons: " + e); return; }
             MAIN.post(() -> { addOns = l; if (current == this) render(); });
         }, "peanuts-mod-addons").start();
